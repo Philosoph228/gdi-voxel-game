@@ -90,6 +90,7 @@ void ClearZBuffer(WindowData* pDat);
 void DrawPixel(WindowData* pDat, int x, int y, float z, COLORREF color);
 void RasterizeTriangle(WindowData* pDat, Vector3* pts, float* zvals, COLORREF color);
 void DrawCube(WindowData* pDat);
+void DrawTriangleStrip(WindowData* pDat);
 #endif
 
 #endif
@@ -194,7 +195,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         HDC hdc = BeginPaint(hwnd, &ps);
 
         // Рисуем вращающийся куб
-        DrawCube(pDat);
+        DrawTriangleStrip(pDat);
 
         // Копируем из backbuffer в окно
         BitBlt(hdc, 0, 0, pDat->width, pDat->height, pDat->hdcMem, 0, 0, SRCCOPY);
@@ -626,6 +627,50 @@ void DrawCube(WindowData* pDat) {
 
         Vector3 cameraPos = { 0.0f, 0.0f, VIEWER_DISTANCE };
         float zvals[3] = { v1.z, v2.z, v3.z };
+
+        if (IsTriangleVisible(pts, cameraPos)) {
+            RasterizeTriangle(pDat, screenPts, zvals, shadedColor);
+        }
+    }
+}
+
+void DrawTriangleStrip(WindowData* pDat)
+{
+    ClearBackbufferWithWhite(pDat);
+    ClearZBuffer(pDat);
+
+    Vector3 lightDir = Normalize((Vector3) { -1.0f, 1.0f, -1.0f }); // Свет направлен на камеру
+
+    int g_vertex_strip[] = {
+        0, 1, 3, 2, 6, 1, 5, 0, 4, 3, 7, 6, 4, 5
+    };
+    int g_strip_count = 14;
+
+    for (int i = 0; i < g_strip_count - 2; i++) {
+        int i0 = g_vertex_strip[i];
+        int i1 = g_vertex_strip[i + 1];
+        int i2 = g_vertex_strip[i + 2];
+
+        // Winding order alternates on each triangle in a strip
+        Vector3 v1 = RotateVertex(g_vertices[(i % 2 == 0) ? i0 : i1], angleX, angleY);
+        Vector3 v2 = RotateVertex(g_vertices[i2], angleX, angleY);
+        Vector3 v3 = RotateVertex(g_vertices[(i % 2 == 0) ? i1 : i0], angleX, angleY);
+        
+
+        Vector3 normal = ComputeNormal(v1, v2, v3);
+        float intensity = DotProduct(normal, lightDir);
+        if (intensity < 0.1f) intensity = 0.1f;
+
+        COLORREF shadedColor = ShadeColor(RGB(100, 100, 255), intensity);
+
+        Vector3 p1 = Project(pDat, v1);
+        Vector3 p2 = Project(pDat, v2);
+        Vector3 p3 = Project(pDat, v3);
+
+        Vector3 pts[3] = { v1, v2, v3 };
+        Vector3 screenPts[3] = { p1, p2, p3 };
+        float zvals[3] = { v1.z, v2.z, v3.z };
+        Vector3 cameraPos = { 0.0f, 0.0f, VIEWER_DISTANCE };
 
         if (IsTriangleVisible(pts, cameraPos)) {
             RasterizeTriangle(pDat, screenPts, zvals, shadedColor);
