@@ -125,6 +125,65 @@ void BuildHollowRectangularWall(World* world, Block wallBlock,
     }
 }
 
+void BuildRoof(World* world, Block roofBlock)
+{
+    if (!world || !world->chunk)
+        return;
+
+    int startX = 3;
+    int startZ = 5;
+    int width = 10;
+    int depth = 6;
+    int roofY = 4; // y = wall height
+
+    for (int x = startX; x < startX + width; ++x) {
+        for (int z = startZ; z < startZ + depth; ++z) {
+            int index = x + roofY * WORLD_WIDTH + z * WORLD_WIDTH * WORLD_HEIGHT;
+
+            if (index >= 0 && index < WORLD_WIDTH * WORLD_HEIGHT * WORLD_DEPTH) {
+                world->chunk[index] = roofBlock;
+            }
+        }
+    }
+}
+
+void BuildTriangularRoof(World* world, Block roofBlock,
+    int startX, int startZ, int width, int depth, int wallHeight)
+{
+    if (!world || !world->chunk)
+        return;
+
+    int maxSlope = depth / 2; // Determines the height of the triangular roof
+
+    for (int y = 0; y <= maxSlope; ++y) {
+        int layerStartZ = startZ + y;
+        int layerEndZ = startZ + depth - 1 - y;
+
+        if (layerStartZ > layerEndZ)
+            break; // Reached the tip of the triangle
+
+        int roofY = wallHeight + y;
+
+        for (int z = layerStartZ; z <= layerEndZ; ++z) {
+            for (int x = startX; x < startX + width; ++x) {
+                World_PlaceBlockAt(world, x, roofY, z, roofBlock);
+            }
+        }
+    }
+}
+
+void BuildHouse(World* world, Block wallBlock, Block roofBlock)
+{
+    int startX = 3;
+    int startZ = 5;
+    int width = 10;
+    int depth = 10;
+    int height = 5;
+
+    BuildHollowRectangularWall(world, wallBlock, startX, startZ, width, depth, height);
+    BuildTriangularRoof(world, roofBlock, startX - 1, startZ, width + 2, depth + 2, height);
+}
+
 static float angleX = 0.0f;
 static float angleY = 0.0f;
 
@@ -340,8 +399,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         pDat->object = LoadOBJ("cube.obj");
 
         InitWorld(&pDat->world);
-        World_InitFlatGround(&pDat->world, (Block) { .pTexture = pDat->dirtTexture });
-        BuildHollowRectangularWall(&pDat->world, (Block) { .pTexture = pDat->planksTexture }, 3, 5, 10, 6, 4);
+        BuildHouse(&pDat->world, (Block) { .pTexture = pDat->planksTexture }, (Block) { .pTexture = pDat->bricksTexture });
 
         return TRUE;
     }
@@ -416,7 +474,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         return 0;
 
     case WM_KEYDOWN: {
-        float moveStep = 0.2f;
+        float moveStep = 0.5f;
 
         if (wParam == VK_ESCAPE && pDat->bMouseCaptured) {
             ReleaseCapture();
@@ -456,25 +514,11 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             pDat->cameraPos.x += pDat->right.x * moveStep;
             pDat->cameraPos.z += pDat->right.z * moveStep;
             break;
-        case 'Q':  // move down (world‐space Y)
+        case VK_SHIFT:  // move down (world‐space Y)
             pDat->cameraPos.y -= moveStep;
             break;
-        case 'E':  // move up (world‐space Y)
+        case VK_SPACE:  // move up (world‐space Y)
             pDat->cameraPos.y += moveStep;
-            break;
-        case VK_LEFT:   // yaw left
-            pDat->yaw -= 0.02f;
-            break;
-        case VK_RIGHT:  // yaw right
-            pDat->yaw += 0.02f;
-            break;
-        case VK_UP:     // pitch up
-            pDat->pitch += 0.02f;
-            if (pDat->pitch > 1.55f) pDat->pitch = 1.55f;
-            break;
-        case VK_DOWN:   // pitch down
-            pDat->pitch -= 0.02f;
-            if (pDat->pitch < -1.55f) pDat->pitch = -1.55f;
             break;
         }
 
@@ -986,6 +1030,45 @@ void DrawPixel(WindowData* pDat, int x, int y, float z, COLORREF color) {
     }
 }
 
+#include <xmmintrin.h>
+
+__forceinline Barycentric ComputeBarycentricsSIMD(Vector2 p, Vector2 a, Vector2 b, Vector2 c) {
+    const float epsilon = 1e-6f;
+
+    __m128 px = _mm_set1_ps(p.x - c.x);
+    __m128 py = _mm_set1_ps(p.y - c.y);
+
+    float bx_cy = b.y - c.y;
+    float cx_bx = c.x - b.x;
+    float cx_ay = c.y - a.y;
+    float ax_cx = a.x - c.x;
+
+    float denom = bx_cy * ax_cx + cx_bx * (a.y - c.y);
+
+    if (denom * denom < epsilon * epsilon)
+        return (Barycentric) { -1.0f, -1.0f, -1.0f };
+
+    __m128 denom_vec = _mm_set1_ps(1.0f / denom);
+
+    __m128 l1 = _mm_mul_ps(
+        _mm_add_ps(_mm_mul_ps(_mm_set1_ps(bx_cy), px), _mm_mul_ps(_mm_set1_ps(cx_bx), py)),
+        denom_vec);
+
+    __m128 l2 = _mm_mul_ps(
+        _mm_add_ps(_mm_mul_ps(_mm_set1_ps(cx_ay), px), _mm_mul_ps(_mm_set1_ps(ax_cx), py)),
+        denom_vec);
+
+    __m128 ones = _mm_set1_ps(1.0f);
+    __m128 l3 = _mm_sub_ps(_mm_sub_ps(ones, l1), l2);
+
+    float lambda1 = _mm_cvtss_f32(l1);
+    float lambda2 = _mm_cvtss_f32(l2);
+    float lambda3 = _mm_cvtss_f32(l3);
+
+    return (Barycentric) { lambda1, lambda2, lambda3 };
+}
+
+/*
 void RasterizeTriangleTextured(
     WindowData* pDat,
     Vector3 pts[3],      // screen.x,y in pixels; .z = NDC.z [-1..+1]
@@ -1006,7 +1089,7 @@ void RasterizeTriangleTextured(
     Vector2 c = { pts[2].x, pts[2].y };
 
     // Early exit if degenerate triangle (optional)
-    Barycentric dummy = ComputeBarycentrics(a, b, c, a); // just to compute denom
+    Barycentric dummy = ComputeBarycentricsSIMD(a, b, c, a); // just to compute denom
     if (fabsf(dummy.lambda1 + dummy.lambda2 + dummy.lambda3 - 1.0f) > 1.01f) {
         // Could alternatively check denom inside ComputeBarycentrics
         return;
@@ -1018,7 +1101,7 @@ void RasterizeTriangleTextured(
             Vector2 p = { (float)x + 0.5f, (float)y + 0.5f }; // sample center of pixel
 
             // 3.a) Compute barycentric coordinates using your helper
-            Barycentric bary = ComputeBarycentrics(p, a, b, c);
+            Barycentric bary = ComputeBarycentricsSIMD(p, a, b, c);
 
             // 3.b) Cull pixels outside triangle
             if (bary.lambda1 < 0.0f || bary.lambda2 < 0.0f || bary.lambda3 < 0.0f) {
@@ -1061,6 +1144,138 @@ void RasterizeTriangleTextured(
             dst[2] = pixel[2];   // R
             dst[3] = 255;        // A
         }
+    }
+}
+*/
+
+void RasterizeTriangleTextured(
+    WindowData* pDat,
+    Vector3 pts[3],      // screen coords (x,y in pixels), z = NDC.z [-1..1]
+    float invWs[3],      // 1/clip.w at each vertex for perspective correction
+    Vector2 uvs[3],      // UV coords [0..1]
+    BYTE* texture,       // 24-bit BGR texture data, row aligned
+    int texWidth,
+    int texHeight)
+{
+    // Compute bounding box
+    int minX = (int)fmaxf(0.0f, floorf(fminf(fminf(pts[0].x, pts[1].x), pts[2].x)));
+    int maxX = (int)fminf(pDat->width - 1.0f, ceilf(fmaxf(fmaxf(pts[0].x, pts[1].x), pts[2].x)));
+    int minY = (int)fmaxf(0.0f, floorf(fminf(fminf(pts[0].y, pts[1].y), pts[2].y)));
+    int maxY = (int)fminf(pDat->height - 1.0f, ceilf(fmaxf(fmaxf(pts[0].y, pts[1].y), pts[2].y)));
+
+    Vector2 a = { pts[0].x, pts[0].y };
+    Vector2 b = { pts[1].x, pts[1].y };
+    Vector2 c = { pts[2].x, pts[2].y };
+
+    // Precompute edge function coefficients: E(p) = Ax + By + C
+    float Aab = b.y - a.y;
+    float Bab = a.x - b.x;
+    float Cab = b.x * a.y - b.y * a.x;
+
+    float Abc = c.y - b.y;
+    float Bbc = b.x - c.x;
+    float Cbc = c.x * b.y - c.y * b.x;
+
+    float Aca = a.y - c.y;
+    float Bca = c.x - a.x;
+    float Cca = a.x * c.y - a.y * c.x;
+
+    // Compute denominator (double area of the triangle)
+    float denom = Aca * b.x + Bca * b.y + Cca;
+    if (fabsf(denom) < 1e-6f)
+        return; // Degenerate triangle
+
+    float invDenom = 1.0f / denom;
+
+    // Evaluate edge functions at top-left corner of bounding box
+    // Use half-pixel offset for pixel center sampling
+    float startX = (float)minX + 0.5f;
+    float startY = (float)minY + 0.5f;
+
+    // Precompute initial edge function values at (startX, startY)
+    float edgeAB_row = Aab * startX + Bab * startY + Cab;
+    float edgeBC_row = Abc * startX + Bbc * startY + Cbc;
+    float edgeCA_row = Aca * startX + Bca * startY + Cca;
+
+    for (int y = minY; y <= maxY; ++y) {
+        // Initialize edge values for this row
+        float edgeAB = edgeAB_row;
+        float edgeBC = edgeBC_row;
+        float edgeCA = edgeCA_row;
+
+        for (int x = minX; x <= maxX; ++x) {
+            // If point is inside or on triangle edges
+            if (edgeAB >= 0 && edgeBC >= 0 && edgeCA >= 0) {
+                // Compute barycentric coordinates
+                float lambda1 = edgeBC * invDenom;
+                float lambda2 = edgeCA * invDenom;
+                float lambda3 = edgeAB * invDenom;
+
+                // Interpolate depth (NDC.z)
+                float ndcZ =
+                    lambda1 * pts[0].z +
+                    lambda2 * pts[1].z +
+                    lambda3 * pts[2].z;
+
+                int idx = y * pDat->width + x;
+
+                if (ndcZ >= pDat->zBuffer[idx]) {
+                    // Pixel is occluded
+                    // Skip
+                }
+                else {
+                    pDat->zBuffer[idx] = ndcZ;
+
+                    // Perspective correct interpolation of UV
+                    // Calculate interpolated 1/w
+                    float wInterp =
+                        lambda1 * invWs[0] +
+                        lambda2 * invWs[1] +
+                        lambda3 * invWs[2];
+                    float invW = 1.0f / wInterp;
+
+                    // Interpolate UV / w, then multiply by invW
+                    float u =
+                        (lambda1 * uvs[0].x * invWs[0] +
+                            lambda2 * uvs[1].x * invWs[1] +
+                            lambda3 * uvs[2].x * invWs[2]) * invW;
+
+                    float v =
+                        (lambda1 * uvs[0].y * invWs[0] +
+                            lambda2 * uvs[1].y * invWs[1] +
+                            lambda3 * uvs[2].y * invWs[2]) * invW;
+
+                    // Clamp UV to [0..1]
+                    if (u < 0) u = 0;
+                    if (u > 1) u = 1;
+                    if (v < 0) v = 0;
+                    if (v > 1) v = 1;
+
+                    // Sample texture (assuming 24bpp BGR, row aligned to 4 bytes)
+                    int texX = (int)(u * (texWidth - 1));
+                    int texY = (int)((1.0f - v) * (texHeight - 1)); // flip V
+
+                    int rowBytes = ((texWidth * 3 + 3) & ~3);
+                    BYTE* texel = &texture[texY * rowBytes + texX * 3];
+
+                    unsigned char* dst = (unsigned char*)pDat->pPixels + idx * 4;
+                    dst[0] = texel[0]; // B
+                    dst[1] = texel[1]; // G
+                    dst[2] = texel[2]; // R
+                    dst[3] = 255;      // A
+                }
+            }
+
+            // Move to next pixel in x: increment edge functions by A and B coefficients
+            edgeAB += Aab;
+            edgeBC += Abc;
+            edgeCA += Aca;
+        }
+
+        // Move to next row: increment edge functions in y direction by Bab, Bbc, Bca coefficients
+        edgeAB_row += Bab;
+        edgeBC_row += Bbc;
+        edgeCA_row += Bca;
     }
 }
 
