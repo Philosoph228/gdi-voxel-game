@@ -10,8 +10,8 @@
 #include "mathlib/mathlib.h"
 
 // Константы окна и параметры куба
-#define WIDTH 640
-#define HEIGHT 480
+#define WIDTH 1280
+#define HEIGHT 720
 
 typedef struct _tagObject {
     Vector3* vertexBuffer;
@@ -25,6 +25,16 @@ typedef struct _tagObject {
     size_t indexBufferCount;
 } Object;
 
+
+typedef struct {
+    BYTE* pTexture;
+} Block;
+
+typedef struct {
+    Block* chunk;
+} World;
+
+
 typedef struct _WindowData {
     HWND hWnd;
     HDC hdcMem;
@@ -34,7 +44,12 @@ typedef struct _WindowData {
     void* pPixels;
     unsigned int width;
     unsigned int height;
+    
     BYTE* dirtTexture;
+    BYTE* planksTexture;
+    BYTE* obsidianTexture;
+    BYTE* bricksTexture;
+    BYTE* deepslateTexture;
     Object object;
     Vector3 cameraPos;
     Vector3 forward;
@@ -44,7 +59,71 @@ typedef struct _WindowData {
     float yaw;
     float pitch;
     Matrix4x4 projection;
+    World world;
 } WindowData;
+
+#define WORLD_WIDTH 32
+#define WORLD_HEIGHT 32
+#define WORLD_DEPTH 32
+
+void InitWorld(World* world)
+{
+    world->chunk = (Block*)calloc(1, sizeof(Block) * (WORLD_WIDTH * WORLD_HEIGHT * WORLD_DEPTH));
+}
+
+void World_PlaceBlockAt(World* world, int x, int y, int z, Block block)
+{
+    if (!(world && world->chunk))
+        return;
+
+    if (x < 0 || x >= WORLD_WIDTH ||
+        y < 0 || y >= WORLD_HEIGHT ||
+        z < 0 || z >= WORLD_DEPTH)
+        return;
+
+    int index = x + y * WORLD_WIDTH + z * WORLD_WIDTH * WORLD_HEIGHT;
+    world->chunk[index] = block;
+}
+
+void World_InitFlatGround(World* world, Block groundBlock)
+{
+    if (world == NULL || world->chunk == NULL)
+        return;
+
+    for (int z = 0; z < WORLD_DEPTH; ++z) {
+        for (int x = 0; x < WORLD_WIDTH; ++x) {
+            World_PlaceBlockAt(world, x, 0, z, groundBlock);
+        }
+    }
+}
+
+void BuildHollowRectangularWall(World* world, Block wallBlock,
+    int startX, int startZ,
+    int width, int depth,
+    int wallHeight)
+{
+    if (!world || !world->chunk)
+        return;
+
+    for (int y = 0; y < wallHeight; ++y) {
+        for (int x = startX; x < startX + width; ++x) {
+            for (int z = startZ; z < startZ + depth; ++z) {
+                // Place blocks only on edges:
+                // If we're on the boundary in X or Z axis
+                if (x == startX || x == startX + width - 1 ||
+                    z == startZ || z == startZ + depth - 1)
+                {
+                    int index = x + y * WORLD_WIDTH + z * WORLD_WIDTH * WORLD_HEIGHT;
+
+                    // Make sure index is within bounds before placing block
+                    if (index >= 0 && index < WORLD_WIDTH * WORLD_HEIGHT * WORLD_DEPTH) {
+                        world->chunk[index] = wallBlock;
+                    }
+                }
+            }
+        }
+    }
+}
 
 static float angleX = 0.0f;
 static float angleY = 0.0f;
@@ -96,7 +175,7 @@ void RasterizeTriangleTextured(WindowData* pDat, Vector3* pts, float* invWs, Vec
 // void DrawCube(WindowData* pDat);
 void DrawTriangleStrip(WindowData* pDat);
 void DrawTriangleStripWireframe(WindowData* pDat);
-void DrawTriangles(WindowData* pDat, Matrix4x4 model, Matrix4x4 view, Matrix4x4 projection);
+void DrawTriangles(WindowData* pDat, Matrix4x4 model, Matrix4x4 view, Matrix4x4 projection, BYTE* texture);
 #endif
 
 #endif
@@ -216,7 +295,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         pDat = (WindowData*)GetWindowLongPtr(hwnd, 0);
         if (!pDat)
         {
-            pDat = malloc(sizeof(WindowData));
+            pDat = (WindowData*)malloc(sizeof(WindowData));
             if (!pDat)
                 return FALSE;
 
@@ -226,7 +305,11 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
         {
             int w, h;
-            pDat->dirtTexture = LoadBMP("bricks.bmp", &w, &h);
+            pDat->obsidianTexture = LoadBMP("obsidian.bmp", &w, &h);
+            pDat->planksTexture = LoadBMP("oak_planks.bmp", &w, &h);
+            pDat->dirtTexture = LoadBMP("dirt.bmp", &w, &h);
+            pDat->bricksTexture = LoadBMP("bricks.bmp", &w, &h);
+            pDat->deepslateTexture = LoadBMP("cobbled_deepslate.bmp", &w, &h);
         }
 
 
@@ -255,6 +338,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         }
 
         pDat->object = LoadOBJ("cube.obj");
+
+        InitWorld(&pDat->world);
+        World_InitFlatGround(&pDat->world, (Block) { .pTexture = pDat->dirtTexture });
+        BuildHollowRectangularWall(&pDat->world, (Block) { .pTexture = pDat->planksTexture }, 3, 5, 10, 6, 4);
 
         return TRUE;
     }
@@ -396,6 +483,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     }
 
     case WM_PAINT: {
+        RECT rcClient;
+        GetClientRect(hwnd, &rcClient);
+
         PAINTSTRUCT ps;
         HDC hdc = BeginPaint(hwnd, &ps);
 
@@ -428,26 +518,61 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         int baseCount = 11;
         float cubeHeight = 2.0f;
 
-        if (1) {
-            for (int layer = 0; layer < baseCount; layer+=2) {
-                int cubesPerSide = baseCount - layer;
-                float y = cubeHeight * (layer /2);      // Pyramid grows up
+        BYTE* textures[] = {
+            pDat->dirtTexture,
+            pDat->planksTexture,
+            pDat->obsidianTexture,
+            pDat->bricksTexture,
+            pDat->deepslateTexture
+        };
+ 
+        for (int y = 0; y < WORLD_HEIGHT; ++y) {
+            for (int z = 0; z < WORLD_DEPTH; ++z) {
+                for (int x = 0; x < WORLD_WIDTH; ++x) {
+                    Block* block = &pDat->world.chunk[
+                        x + z * WORLD_WIDTH + y * WORLD_WIDTH * WORLD_DEPTH
+                    ];
 
-                float offset = (cubesPerSide - 1) * spacing * 0.5f;
+                    if (block->pTexture == NULL)
+                        continue; // Skip empty blocks
 
-                for (int row = 0; row < cubesPerSide; ++row) {
-                    for (int col = 0; col < cubesPerSide; ++col) {
-                        float x = (row * spacing) - offset;
-                        float z = (col * spacing) - offset;
+                    // Create scale and translation matrices
+                    Matrix4x4 S = ScalingMatrix(0.5f, 0.5f, 0.5f);
+                    Matrix4x4 T = TranslationMatrix((float)x, (float)z, (float)y);
 
-                        Matrix4x4 T = TranslationMatrix(x, y, z);
-                        Matrix4x4 S = ScalingMatrix(1.0f, 1.0f, 1.0f);
-                        Matrix4x4 model = MatrixMultiply(S, T);
+                    // Final model matrix = T * S (scale first, then move)
+                    Matrix4x4 model = MatrixMultiply(T, S);
 
-                        DrawTriangles(pDat, model, view, pDat->projection);
-                    }
+                    DrawTriangles(
+                        pDat,
+                        model,
+                        view,
+                        pDat->projection,
+                        block->pTexture
+                    );
                 }
             }
+        }
+
+        {
+            float x = pDat->cameraPos.x;
+            float y = pDat->cameraPos.y;
+            float z = pDat->cameraPos.z;
+            float yaw = pDat->yaw;
+            float pitch = pDat->pitch;
+
+            const wchar_t* format = L"x: %.2f, y: %.2f, z: %.2f\r\nyaw: %.2f, pitch: %.2f";
+            int len = _scwprintf(format, x, y, z, yaw, pitch);
+            if (len <= 0) return; // Handle formatting error
+
+            wchar_t* buffer = (wchar_t*)malloc((len + 1) * sizeof(wchar_t));
+
+            swprintf_s(buffer, len + 1, format, x, y, z, yaw, pitch);
+
+            DrawText(pDat->hdcMem, buffer, len, &rcClient, 0); // len is char count, not bytes
+
+            // 6. Free the buffer
+            free(buffer);
         }
 
         BitBlt(hdc, 0, 0, pDat->width, pDat->height, pDat->hdcMem, 0, 0, SRCCOPY);
@@ -473,13 +598,6 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
 // Таймер для обновления углов вращения и перерисовки
 void CALLBACK TimerProc(HWND hwnd, UINT uMsg, UINT_PTR idEvent, DWORD dwTime) {
-    angleX += 0.05f;
-    angleY += 0.03f;
-
-    // Ограничиваем углы по модулю 2*PI для аккуратности
-    if (angleX > 6.2831853f) angleX -= 6.2831853f;
-    if (angleY > 6.2831853f) angleY -= 6.2831853f;
-
     InvalidateRect(hwnd, NULL, FALSE);
 }
 #endif
@@ -662,19 +780,19 @@ Object LoadOBJ(const char* filename) {
         if (strncmp(line, "v ", 2) == 0) {
             Vector3 v;
             sscanf(line + 2, "%f %f %f", &v.x, &v.y, &v.z);
-            tmpVertices = GrowArray(tmpVertices, sizeof(Vector3), &vCap, obj.vertexBufferCount);
+            tmpVertices = (Vector3*)GrowArray(tmpVertices, sizeof(Vector3), &vCap, obj.vertexBufferCount);
             tmpVertices[obj.vertexBufferCount++] = v;
         }
         else if (strncmp(line, "vt ", 3) == 0) {
             Vector2 uv;
             sscanf(line + 3, "%f %f", &uv.x, &uv.y);
-            tmpUVs = GrowArray(tmpUVs, sizeof(Vector2), &uvCap, obj.uvBufferCount);
+            tmpUVs = (Vector2*)GrowArray(tmpUVs, sizeof(Vector2), &uvCap, obj.uvBufferCount);
             tmpUVs[obj.uvBufferCount++] = uv;
         }
         else if (strncmp(line, "vn ", 3) == 0) {
             Vector3 n;
             sscanf(line + 3, "%f %f %f", &n.x, &n.y, &n.z);
-            tmpNormals = GrowArray(tmpNormals, sizeof(Vector3), &nCap, obj.normalBufferCount);
+            tmpNormals = (Vector3*)GrowArray(tmpNormals, sizeof(Vector3), &nCap, obj.normalBufferCount);
             tmpNormals[obj.normalBufferCount++] = n;
         }
         else if (strncmp(line, "f ", 2) == 0) {
@@ -747,39 +865,39 @@ Object LoadOBJ(const char* filename) {
                 // Append them into vertexIndices, uvIndices, normalIndices arrays exactly as before.
 
                 // v‐index:
-                vertexIndices = GrowArray(vertexIndices, sizeof(int), &viCap, vertexIndexCount);
+                vertexIndices = (int*)GrowArray(vertexIndices, sizeof(int), &viCap, vertexIndexCount);
                 vertexIndices[vertexIndexCount++] = vidx[0];
                 // if there is a valid vt:
                 if (tidx[0] >= 0) {
-                    uvIndices = GrowArray(uvIndices, sizeof(int), &tiCap, uvIndexCount);
+                    uvIndices = (int*)GrowArray(uvIndices, sizeof(int), &tiCap, uvIndexCount);
                     uvIndices[uvIndexCount++] = tidx[0];
                 }
                 if (nidx[0] >= 0) {
-                    normalIndices = GrowArray(normalIndices, sizeof(int), &niCap, normalIndexCount);
+                    normalIndices = (int*)GrowArray(normalIndices, sizeof(int), &niCap, normalIndexCount);
                     normalIndices[normalIndexCount++] = nidx[0];
                 }
 
                 // second vertex (i = tri)
-                vertexIndices = GrowArray(vertexIndices, sizeof(int), &viCap, vertexIndexCount);
+                vertexIndices = (int*)GrowArray(vertexIndices, sizeof(int), &viCap, vertexIndexCount);
                 vertexIndices[vertexIndexCount++] = vidx[tri];
                 if (tidx[tri] >= 0) {
-                    uvIndices = GrowArray(uvIndices, sizeof(int), &tiCap, uvIndexCount);
+                    uvIndices = (int*)GrowArray(uvIndices, sizeof(int), &tiCap, uvIndexCount);
                     uvIndices[uvIndexCount++] = tidx[tri];
                 }
                 if (nidx[tri] >= 0) {
-                    normalIndices = GrowArray(normalIndices, sizeof(int), &niCap, normalIndexCount);
+                    normalIndices = (int*)GrowArray(normalIndices, sizeof(int), &niCap, normalIndexCount);
                     normalIndices[normalIndexCount++] = nidx[tri];
                 }
 
                 // third vertex (i = tri+1)
-                vertexIndices = GrowArray(vertexIndices, sizeof(int), &viCap, vertexIndexCount);
+                vertexIndices = (int*)GrowArray(vertexIndices, sizeof(int), &viCap, vertexIndexCount);
                 vertexIndices[vertexIndexCount++] = vidx[tri + 1];
                 if (tidx[tri + 1] >= 0) {
-                    uvIndices = GrowArray(uvIndices, sizeof(int), &tiCap, uvIndexCount);
+                    uvIndices = (int*)GrowArray(uvIndices, sizeof(int), &tiCap, uvIndexCount);
                     uvIndices[uvIndexCount++] = tidx[tri + 1];
                 }
                 if (nidx[tri + 1] >= 0) {
-                    normalIndices = GrowArray(normalIndices, sizeof(int), &niCap, normalIndexCount);
+                    normalIndices = (int*)GrowArray(normalIndices, sizeof(int), &niCap, normalIndexCount);
                     normalIndices[normalIndexCount++] = nidx[tri + 1];
                 }
             }
@@ -787,10 +905,10 @@ Object LoadOBJ(const char* filename) {
     }
     fclose(f);
 
-    obj.vertexBuffer = malloc(sizeof(Vector3) * vertexIndexCount);
-    obj.uvBuffer = malloc(sizeof(Vector2) * vertexIndexCount);
-    obj.normalBuffer = malloc(sizeof(Vector3) * vertexIndexCount);
-    obj.indexBuffer = malloc(sizeof(int) * vertexIndexCount);
+    obj.vertexBuffer = (Vector3*)malloc(sizeof(Vector3) * vertexIndexCount);
+    obj.uvBuffer = (Vector2*)malloc(sizeof(Vector2) * vertexIndexCount);
+    obj.normalBuffer = (Vector3*)malloc(sizeof(Vector3) * vertexIndexCount);
+    obj.indexBuffer = (int*)malloc(sizeof(int) * vertexIndexCount);
 
     for (size_t i = 0; i < vertexIndexCount; ++i) {
         int vi = vertexIndices[i];
@@ -837,8 +955,8 @@ void ClearBackbufferWithWhite(WindowData* pDat) {
     int totalPixels = pDat->width * pDat->height;
     for (int i = 0; i < totalPixels; i++) {
         p[4 * i + 0] = 255; // Blue
-        p[4 * i + 1] = 255; // Green
-        p[4 * i + 2] = 255; // Red
+        p[4 * i + 1] = 183; // Green
+        p[4 * i + 2] = 119; // Red
         p[4 * i + 3] = 255; // Alpha
     }
 }
@@ -949,7 +1067,8 @@ void RasterizeTriangleTextured(
 void DrawTriangles(WindowData* pDat,
     Matrix4x4   model,        // model‐to‐world transform
     Matrix4x4   view,         // world‐to‐view transform
-    Matrix4x4   projection)   // view‐to‐clip (perspective)
+    Matrix4x4   projection,   // view‐to‐clip (perspective)
+    BYTE* texture)
 {
     // 1) Build modelView and modelViewProjection (MVP) once, so we don't multiply inside every vertex:
     Matrix4x4 modelView = MatrixMultiply(view, model);
@@ -1055,7 +1174,7 @@ void DrawTriangles(WindowData* pDat,
             screenPts,         // screen x,y + NDC.z
             invWs,             // 1/clip.w for perspective‐correct UV
             triUVs,            // UV coords
-            pDat->dirtTexture, // raw BMP data
+            texture,            // raw BMP data
             16,                // texWidth (hardcoded)
             16                 // texHeight (hardcoded)
             // If you want to modulate by intensity, you could add it here
