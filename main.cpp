@@ -60,150 +60,17 @@ typedef struct _WindowData {
     float pitch;
     Matrix4x4 projection;
     World world;
+    Vector4 light;
 
     float cameraFootY;       // Camera's foot position
     float verticalVelocity;  // Y-axis velocity (for jump/gravity)
     BOOL  isOnGround;        // Is camera touching ground
 } WindowData;
 
-void UpdatePhysics(WindowData* pDat, float deltaTime)
-{
-    const float gravity = -9.8f;
-    const float groundY = 2.5f;
-
-    if (!pDat->isOnGround) {
-        pDat->verticalVelocity += gravity * deltaTime;
-        pDat->cameraPos.y += pDat->verticalVelocity * deltaTime;
-
-        if (pDat->cameraPos.y <= groundY) {
-            pDat->cameraPos.y = groundY;
-            pDat->verticalVelocity = 0.0f;
-            pDat->isOnGround = TRUE;
-        }
-    }
-}
 
 #define WORLD_WIDTH 32
 #define WORLD_HEIGHT 32
 #define WORLD_DEPTH 32
-
-void InitWorld(World* world)
-{
-    world->chunk = (Block*)calloc(1, sizeof(Block) * (WORLD_WIDTH * WORLD_HEIGHT * WORLD_DEPTH));
-}
-
-void World_PlaceBlockAt(World* world, int x, int y, int z, Block block)
-{
-    if (!(world && world->chunk))
-        return;
-
-    if (x < 0 || x >= WORLD_WIDTH ||
-        y < 0 || y >= WORLD_HEIGHT ||
-        z < 0 || z >= WORLD_DEPTH)
-        return;
-
-    int index = x + y * WORLD_WIDTH + z * WORLD_WIDTH * WORLD_HEIGHT;
-    world->chunk[index] = block;
-}
-
-void World_InitFlatGround(World* world, Block groundBlock)
-{
-    if (world == NULL || world->chunk == NULL)
-        return;
-
-    for (int z = 0; z < WORLD_DEPTH; ++z) {
-        for (int x = 0; x < WORLD_WIDTH; ++x) {
-            World_PlaceBlockAt(world, x, 0, z, groundBlock);
-        }
-    }
-}
-
-void BuildHollowRectangularWall(World* world, Block wallBlock,
-    int startX, int startZ,
-    int width, int depth,
-    int wallHeight)
-{
-    if (!world || !world->chunk)
-        return;
-
-    for (int y = 0; y < wallHeight; ++y) {
-        for (int x = startX; x < startX + width; ++x) {
-            for (int z = startZ; z < startZ + depth; ++z) {
-                // Place blocks only on edges:
-                // If we're on the boundary in X or Z axis
-                if (x == startX || x == startX + width - 1 ||
-                    z == startZ || z == startZ + depth - 1)
-                {
-                    int index = x + y * WORLD_WIDTH + z * WORLD_WIDTH * WORLD_HEIGHT;
-
-                    // Make sure index is within bounds before placing block
-                    if (index >= 0 && index < WORLD_WIDTH * WORLD_HEIGHT * WORLD_DEPTH) {
-                        world->chunk[index] = wallBlock;
-                    }
-                }
-            }
-        }
-    }
-}
-
-void BuildRoof(World* world, Block roofBlock)
-{
-    if (!world || !world->chunk)
-        return;
-
-    int startX = 3;
-    int startZ = 5;
-    int width = 10;
-    int depth = 6;
-    int roofY = 4; // y = wall height
-
-    for (int x = startX; x < startX + width; ++x) {
-        for (int z = startZ; z < startZ + depth; ++z) {
-            int index = x + roofY * WORLD_WIDTH + z * WORLD_WIDTH * WORLD_HEIGHT;
-
-            if (index >= 0 && index < WORLD_WIDTH * WORLD_HEIGHT * WORLD_DEPTH) {
-                world->chunk[index] = roofBlock;
-            }
-        }
-    }
-}
-
-void BuildTriangularRoof(World* world, Block roofBlock,
-    int startX, int startZ, int width, int depth, int wallHeight)
-{
-    if (!world || !world->chunk)
-        return;
-
-    int maxSlope = depth / 2; // Determines the height of the triangular roof
-
-    for (int y = 0; y <= maxSlope; ++y) {
-        int layerStartZ = startZ + y;
-        int layerEndZ = startZ + depth - 1 - y;
-
-        if (layerStartZ > layerEndZ)
-            break; // Reached the tip of the triangle
-
-        int roofY = wallHeight + y;
-
-        for (int z = layerStartZ; z <= layerEndZ; ++z) {
-            for (int x = startX; x < startX + width; ++x) {
-                World_PlaceBlockAt(world, x, roofY, z, roofBlock);
-            }
-        }
-    }
-}
-
-void BuildHouse(World* world, Block wallBlock, Block roofBlock)
-{
-    int startX = 3;
-    int startZ = 5;
-    int width = 10;
-    int depth = 10;
-    int height = 5;
-
-    BuildHollowRectangularWall(world, wallBlock, startX, startZ, width, depth, height);
-    BuildTriangularRoof(world, roofBlock, startX - 1, startZ - 1, width + 2, depth + 2, height);
-}
 
 static float angleX = 0.0f;
 static float angleY = 0.0f;
@@ -215,6 +82,7 @@ static float angleY = 0.0f;
  * FORWARD DECLARATIONS                                                       *
  ******************************************************************************/
 #if 1
+
 // GUI forward declarations
 #if 1
 int APIENTRY wWinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE hPrevInstance, _In_ PWSTR pCmdLine, _In_ int nCmdShow);
@@ -241,21 +109,31 @@ void CleanupBackbuffer(WindowData* pDat);
 // Model loading forward declarations
 #if 1
 Object LoadOBJ(const char* filename);
-Object InitCube();
 #endif
 
 // Rendering forward declarations
 #if 1
 void ClearBackbufferWithWhite(WindowData* pDat);
 void ClearZBuffer(WindowData* pDat);
-void DrawLine(WindowData* pDat, int x0, int y0, int x1, int y1, COLORREF color);
 void DrawPixel(WindowData* pDat, int x, int y, float z, COLORREF color);
-void RasterizeTriangle(WindowData* pDat, Vector3* pts, float* zvals, COLORREF color);
-void RasterizeTriangleTextured(WindowData* pDat, Vector3* pts, float* invWs, Vector2* uvs, BYTE* texture, int texWidth, int texHeight);
-// void DrawCube(WindowData* pDat);
-void DrawTriangleStrip(WindowData* pDat);
-void DrawTriangleStripWireframe(WindowData* pDat);
 void DrawTriangles(WindowData* pDat, Matrix4x4 model, Matrix4x4 view, Matrix4x4 projection, BYTE* texture);
+#endif
+
+// World forward declarations
+#if 1
+void UpdatePhysics(WindowData* pDat, float deltaTime);
+void InitWorld(World* world);
+void World_PlaceBlockAt(World* world, int x, int y, int z, Block block);
+void World_InitFlatGround(World* world, Block groundBlock);
+void BuildHollowRectangularWall(World* world, Block wallBlock,
+    int startX, int startZ,
+    int width, int depth,
+    int wallHeight);
+void BuildRoof(World* world, Block roofBlock);
+void BuildTriangularRoof(World* world, Block roofBlock,
+    int startX, int startZ, int width, int depth, int wallHeight);
+void BuildHouse(World* world, Block wallBlock, Block roofBlock);
+void UpdateSunDirection(WindowData* pDat, float currentTimeSeconds, float cycleSpeed);
 #endif
 
 #endif
@@ -416,6 +294,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             MessageBox(hwnd, L"Failed to create backbuffer!", L"Error", MB_ICONERROR);
             return FALSE;
         }
+
+        pDat->light = (Vector4){0.0f, -1.0f, 0.0f, 0.0f};
 
         pDat->object = LoadOBJ("cube.obj");
 
@@ -600,6 +480,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         UpdatePhysics(pDat, deltaTime);
 
 
+        // --- Update sun direction ---
+        static float totalTime = 0.0f;
+        totalTime += deltaTime;
+        UpdateSunDirection(pDat, totalTime, 0.1f); // Adjust cycle speed (radians/sec)
 
         ClearBackbufferWithWhite(pDat);
         ClearZBuffer(pDat);
@@ -1055,6 +939,115 @@ Object LoadOBJ(const char* filename) {
 #endif
 
 /******************************************************************************
+ * CLIPPING                                                                   *
+ ******************************************************************************/
+#if 1
+
+// Frustum Planes (Sutherland-Hodgman style)
+typedef enum {
+    PLANE_LEFT, PLANE_RIGHT,
+    PLANE_BOTTOM, PLANE_TOP,
+    PLANE_NEAR, PLANE_FAR
+} ClipPlane;
+
+bool IsInsideClipPlane(const Vector4* v, ClipPlane plane) {
+    switch (plane) {
+    case PLANE_LEFT:   return v->x >= -v->w;
+    case PLANE_RIGHT:  return v->x <= v->w;
+    case PLANE_BOTTOM: return v->y >= -v->w;
+    case PLANE_TOP:    return v->y <= v->w;
+    case PLANE_NEAR:   return v->z >= -v->w;
+    case PLANE_FAR:    return v->z <= v->w;
+    }
+    return false;
+}
+
+float IntersectT(const Vector4* a, const Vector4* b, ClipPlane plane) {
+    float t = 0.0f;
+    float aVal = 0.0f, bVal = 0.0f;
+
+    switch (plane) {
+    case PLANE_LEFT:   aVal = a->x + a->w; bVal = b->x + b->w; break;
+    case PLANE_RIGHT:  aVal = a->x - a->w; bVal = b->x - b->w; break;
+    case PLANE_BOTTOM: aVal = a->y + a->w; bVal = b->y + b->w; break;
+    case PLANE_TOP:    aVal = a->y - a->w; bVal = b->y - b->w; break;
+    case PLANE_NEAR:   aVal = a->z + a->w; bVal = b->z + b->w; break;
+    case PLANE_FAR:    aVal = a->z - a->w; bVal = b->z - b->w; break;
+    }
+
+    return aVal / (aVal - bVal);
+}
+
+VertexOut InterpolateVertex(const VertexOut* a, const VertexOut* b, float t) {
+    VertexOut out;
+    out.clipPos.x = a->clipPos.x + t * (b->clipPos.x - a->clipPos.x);
+    out.clipPos.y = a->clipPos.y + t * (b->clipPos.y - a->clipPos.y);
+    out.clipPos.z = a->clipPos.z + t * (b->clipPos.z - a->clipPos.z);
+    out.clipPos.w = a->clipPos.w + t * (b->clipPos.w - a->clipPos.w);
+
+    out.uv.x = a->uv.x + t * (b->uv.x - a->uv.x);
+    out.uv.y = a->uv.y + t * (b->uv.y - a->uv.y);
+
+    out.worldPos.x = a->worldPos.x + t * (b->worldPos.x - a->worldPos.x);
+    out.worldPos.y = a->worldPos.y + t * (b->worldPos.y - a->worldPos.y);
+    out.worldPos.z = a->worldPos.z + t * (b->worldPos.z - a->worldPos.z);
+
+    return out;
+}
+
+void ClipPolygonAgainstPlane(VertexOut* inVerts, int inCount, ClipPlane plane, VertexOut* outVerts, int* outCount) {
+    *outCount = 0;
+
+    for (int i = 0; i < inCount; ++i) {
+        VertexOut* curr = &inVerts[i];
+        VertexOut* prev = &inVerts[(i + inCount - 1) % inCount];
+
+        bool currInside = IsInsideClipPlane(&curr->clipPos, plane);
+        bool prevInside = IsInsideClipPlane(&prev->clipPos, plane);
+
+        if (currInside && prevInside) {
+            outVerts[(*outCount)++] = *curr;
+        }
+        else if (!currInside && prevInside) {
+            float t = IntersectT(&prev->clipPos, &curr->clipPos, plane);
+            outVerts[(*outCount)++] = InterpolateVertex(prev, curr, t);
+        }
+        else if (currInside && !prevInside) {
+            float t = IntersectT(&curr->clipPos, &prev->clipPos, plane);
+            outVerts[(*outCount)++] = InterpolateVertex(curr, prev, t);
+            outVerts[(*outCount)++] = *curr;
+        }
+        // else both outside: discard
+    }
+}
+
+int ClipTriangleAgainstFrustum(VertexOut inVerts[3], VertexOut outVerts[10]) {
+    VertexOut buffer1[10];
+    VertexOut buffer2[10];
+    int inCount = 3;
+    memcpy(buffer1, inVerts, sizeof(VertexOut) * 3);
+
+    VertexOut* currIn = buffer1;
+    VertexOut* currOut = buffer2;
+
+    for (int i = 0; i < 6; ++i) {
+        int outCount = 0;
+        ClipPolygonAgainstPlane(currIn, inCount, (ClipPlane)i, currOut, &outCount);
+        if (outCount == 0) return 0;
+
+        // Swap input/output buffers
+        VertexOut* tmp = currIn;
+        currIn = currOut;
+        currOut = tmp;
+        inCount = outCount;
+    }
+
+    memcpy(outVerts, currIn, sizeof(VertexOut) * inCount);
+    return inCount;
+}
+#endif
+
+/******************************************************************************
 * RENDERING                                                                   *
 *******************************************************************************/
 #if 1
@@ -1223,7 +1216,8 @@ void RasterizeTriangleTextured(
     Vector2 uvs[3],      // UV coords [0..1]
     BYTE* texture,       // 24-bit BGR texture data, row aligned
     int texWidth,
-    int texHeight)
+    int texHeight,
+    float intesity)
 {
     // Compute bounding box
     int minX = (int)fmaxf(0.0f, floorf(fminf(fminf(pts[0].x, pts[1].x), pts[2].x)));
@@ -1327,9 +1321,9 @@ void RasterizeTriangleTextured(
                     BYTE* texel = &texture[texY * rowBytes + texX * 3];
 
                     unsigned char* dst = (unsigned char*)pDat->pPixels + idx * 4;
-                    dst[0] = texel[0]; // B
-                    dst[1] = texel[1]; // G
-                    dst[2] = texel[2]; // R
+                    dst[0] = (BYTE)fminf(255.0f, texel[0] * intesity); // B
+                    dst[1] = (BYTE)fminf(255.0f, texel[1] * intesity); // G
+                    dst[2] = (BYTE)fminf(255.0f, texel[2] * intesity); // R
                     dst[3] = 255;      // A
                 }
             }
@@ -1371,7 +1365,7 @@ void DrawTriangles(WindowData* pDat,
     };
 
     // 3) Transform the world‐space light direction into VIEW SPACE (w = 0 for direction)
-    Vector4 lightWorld4 = { -1.0f,  1.0f,  -1.0f,  0.0f };
+    Vector4 lightWorld4 = pDat->light;
     Vector4 lightView4 = MultiplyMatrixVector(view, lightWorld4);
     Vector3 lightDir = Normalize((Vector3) {
         lightView4.x, lightView4.y, lightView4.z
@@ -1454,14 +1448,175 @@ void DrawTriangles(WindowData* pDat,
         // 4.5) RASTERIZE THE TRIANGLE (textured)
         RasterizeTriangleTextured(
             pDat,
-            screenPts,         // screen x,y + NDC.z
-            invWs,             // 1/clip.w for perspective‐correct UV
-            triUVs,            // UV coords
+            screenPts,          // screen x,y + NDC.z
+            invWs,              // 1/clip.w for perspective‐correct UV
+            triUVs,             // UV coords
             texture,            // raw BMP data
-            16,                // texWidth (hardcoded)
-            16                 // texHeight (hardcoded)
-            // If you want to modulate by intensity, you could add it here
+            16,                 // texWidth (hardcoded)
+            16,                 // texHeight (hardcoded)
+            intensity           // If you want to modulate by intensity, you could add it here
         );
     }
 }
+#endif
+
+/******************************************************************************
+* WORLD                                                                       *
+*******************************************************************************/
+#if 1
+void UpdatePhysics(WindowData* pDat, float deltaTime)
+{
+    const float gravity = -9.8f;
+    const float groundY = 2.5f;
+
+    if (!pDat->isOnGround) {
+        pDat->verticalVelocity += gravity * deltaTime;
+        pDat->cameraPos.y += pDat->verticalVelocity * deltaTime;
+
+        if (pDat->cameraPos.y <= groundY) {
+            pDat->cameraPos.y = groundY;
+            pDat->verticalVelocity = 0.0f;
+            pDat->isOnGround = TRUE;
+        }
+    }
+}
+
+void InitWorld(World* world)
+{
+    world->chunk = (Block*)calloc(1, sizeof(Block) * (WORLD_WIDTH * WORLD_HEIGHT * WORLD_DEPTH));
+}
+
+void World_PlaceBlockAt(World* world, int x, int y, int z, Block block)
+{
+    if (!(world && world->chunk))
+        return;
+
+    if (x < 0 || x >= WORLD_WIDTH ||
+        y < 0 || y >= WORLD_HEIGHT ||
+        z < 0 || z >= WORLD_DEPTH)
+        return;
+
+    int index = x + y * WORLD_WIDTH + z * WORLD_WIDTH * WORLD_HEIGHT;
+    world->chunk[index] = block;
+}
+
+void World_InitFlatGround(World* world, Block groundBlock)
+{
+    if (world == NULL || world->chunk == NULL)
+        return;
+
+    for (int z = 0; z < WORLD_DEPTH; ++z) {
+        for (int x = 0; x < WORLD_WIDTH; ++x) {
+            World_PlaceBlockAt(world, x, 0, z, groundBlock);
+        }
+    }
+}
+
+void BuildHollowRectangularWall(World* world, Block wallBlock,
+    int startX, int startZ,
+    int width, int depth,
+    int wallHeight)
+{
+    if (!world || !world->chunk)
+        return;
+
+    for (int y = 0; y < wallHeight; ++y) {
+        for (int x = startX; x < startX + width; ++x) {
+            for (int z = startZ; z < startZ + depth; ++z) {
+                // Place blocks only on edges:
+                // If we're on the boundary in X or Z axis
+                if (x == startX || x == startX + width - 1 ||
+                    z == startZ || z == startZ + depth - 1)
+                {
+                    int index = x + y * WORLD_WIDTH + z * WORLD_WIDTH * WORLD_HEIGHT;
+
+                    // Make sure index is within bounds before placing block
+                    if (index >= 0 && index < WORLD_WIDTH * WORLD_HEIGHT * WORLD_DEPTH) {
+                        world->chunk[index] = wallBlock;
+                    }
+                }
+            }
+        }
+    }
+}
+
+void BuildRoof(World* world, Block roofBlock)
+{
+    if (!world || !world->chunk)
+        return;
+
+    int startX = 3;
+    int startZ = 5;
+    int width = 10;
+    int depth = 6;
+    int roofY = 4; // y = wall height
+
+    for (int x = startX; x < startX + width; ++x) {
+        for (int z = startZ; z < startZ + depth; ++z) {
+            int index = x + roofY * WORLD_WIDTH + z * WORLD_WIDTH * WORLD_HEIGHT;
+
+            if (index >= 0 && index < WORLD_WIDTH * WORLD_HEIGHT * WORLD_DEPTH) {
+                world->chunk[index] = roofBlock;
+            }
+        }
+    }
+}
+
+void BuildTriangularRoof(World* world, Block roofBlock,
+    int startX, int startZ, int width, int depth, int wallHeight)
+{
+    if (!world || !world->chunk)
+        return;
+
+    int maxSlope = depth / 2; // Determines the height of the triangular roof
+
+    for (int y = 0; y <= maxSlope; ++y) {
+        int layerStartZ = startZ + y;
+        int layerEndZ = startZ + depth - 1 - y;
+
+        if (layerStartZ > layerEndZ)
+            break; // Reached the tip of the triangle
+
+        int roofY = wallHeight + y;
+
+        for (int z = layerStartZ; z <= layerEndZ; ++z) {
+            for (int x = startX; x < startX + width; ++x) {
+                World_PlaceBlockAt(world, x, roofY, z, roofBlock);
+            }
+        }
+    }
+}
+
+void BuildHouse(World* world, Block wallBlock, Block roofBlock)
+{
+    int startX = 3;
+    int startZ = 5;
+    int width = 10;
+    int depth = 10;
+    int height = 5;
+
+    BuildHollowRectangularWall(world, wallBlock, startX, startZ, width, depth, height);
+    BuildTriangularRoof(world, roofBlock, startX - 1, startZ - 1, width + 2, depth + 2, height);
+}
+
+void UpdateSunDirection(WindowData* pDat, float currentTimeSeconds, float cycleSpeed) {
+    // Base light direction (e.g., overhead at noon)
+    Vector4 baseSunDirection = { 0.0f, -1.0f, 0.0f, 0.0f }; // w = 0 means it's a direction
+
+    // Compute rotation angle around X (simulate sun arc over time)
+    float angle = fmodf(currentTimeSeconds * cycleSpeed, 2.0f * 3.14f);
+
+    // Build rotation matrix around X axis
+    Matrix4x4 rotX = RotationX(angle);
+    Matrix4x4 rotY = RotationZ(angle);
+
+    Matrix4x4 rot = MatrixMultiply(rotX, rotY);
+
+    // Rotate base direction
+    Vector4 rotatedLight = MultiplyMatrixVector(rot, baseSunDirection);
+
+    // Update light direction in pDat
+    pDat->light = rotatedLight;
+}
+
 #endif
