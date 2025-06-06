@@ -28,6 +28,10 @@ typedef struct {
 } Vector3;
 
 typedef struct {
+    float x, y, z, w;
+} Vector4;
+
+typedef struct {
     float m[4][4];
 } Matrix4x4;
 
@@ -65,6 +69,15 @@ typedef struct _WindowData {
     unsigned int height;
     BYTE* dirtTexture;
     Object object;
+    Vector3 eye;
+    Vector3 cameraPos;
+    Vector3 forward;
+    Vector3 right;
+    BOOL bMouseCaptured;
+    POINT lastMousePos;
+    float yaw;
+    float pitch;
+    Matrix4x4 projection;
 } WindowData;
 
 /******************************************************************************
@@ -91,6 +104,8 @@ Vector3 CrossProduct(Vector3 a, Vector3 b);
 Vector3 Subtract(Vector3 a, Vector3 b);
 float DotProduct(Vector3 a, Vector3 b);
 float VectorLength(Vector3 v);
+Vector4 MultiplyMatrixVector(Matrix4x4 m, Vector4 v);
+Matrix4x4 PerspectiveMatrix(float fovRadians, float aspect, float nearPlane, float farPlane);
 Vector3 Normalize(Vector3 v);
 Vector3 Project(WindowData* pDat, Vector3 v);
 bool IsTriangleVisible(Vector3* pts, Vector3 cameraPos);
@@ -264,6 +279,19 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             pDat->dirtTexture = LoadBMP("bricks.bmp", &w, &h);
         }
 
+
+        float fovDegrees = 70.0f;
+        float fovRadians = fovDegrees * (3.1415926535f / 180.0f);
+        float aspect = (float)WIDTH / (float)HEIGHT;
+        float nearPlane = 0.1f;
+        float farPlane = 1000.0f;
+
+        pDat->projection = PerspectiveMatrix(fovRadians, aspect, nearPlane, farPlane);
+
+
+        pDat->eye = (Vector3){ -1.0f, 1.0f, 1.0f };
+        pDat->cameraPos = (Vector3){ 0.0f, 1.5f, 100.0f };
+
         if (!CreateBackbuffer(pDat, hwnd)) {
             MessageBox(hwnd, L"Failed to create backbuffer!", L"Error", MB_ICONERROR);
             return FALSE;
@@ -279,8 +307,97 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
     switch (msg) {
     case WM_SIZE:
+    {
+        float fovDegrees = 70.0f;
+        float fovRadians = fovDegrees * (3.1415926535f / 180.0f);
+        float aspect = (float)pDat->width / (float)pDat->height;
+        float nearPlane = 0.1f;
+        float farPlane = 1000.0f;
+
+        pDat->projection = PerspectiveMatrix(fovRadians, aspect, nearPlane, farPlane);
+    }
         ReinitBackbuffer(pDat, hwnd);
         return 0;
+
+    case WM_LBUTTONDOWN:
+        SetCapture(hwnd);
+        pDat->bMouseCaptured = TRUE;
+        pDat->lastMousePos.x = (int)(short)LOWORD(lParam);
+        pDat->lastMousePos.y = (int)(short)HIWORD(lParam);
+        ShowCursor(FALSE);
+        return 0;
+
+    case WM_MOUSEMOVE:
+        if (pDat->bMouseCaptured) {
+            int x = (int)(short)LOWORD(lParam);
+            int y = (int)(short)HIWORD(lParam);
+
+            int dx = x - pDat->lastMousePos.x;
+            int dy = y - pDat->lastMousePos.y;
+
+            float sensitivity = 0.005f;
+
+            pDat->yaw += dx * sensitivity;
+            pDat->pitch += -dy * sensitivity; // invert Y axis if needed
+
+            // Clamp pitch to [-89°, 89°] in radians approx. [-1.55, 1.55]
+            if (pDat->pitch > 1.55f) pDat->pitch = 1.55f;
+            if (pDat->pitch < -1.55f) pDat->pitch = -1.55f;
+
+            pDat->lastMousePos.x = x;
+            pDat->lastMousePos.y = y;
+
+            InvalidateRect(hwnd, NULL, FALSE); // trigger repaint to update view
+        }
+        return 0;
+
+    case WM_KEYDOWN: {
+        float moveStep = 0.2f;
+
+        if (wParam == VK_ESCAPE && pDat->bMouseCaptured) {
+            ReleaseCapture();
+            pDat->bMouseCaptured = false;
+            ShowCursor(TRUE);
+            return 0;
+        }
+
+        switch (wParam) {
+        case VK_UP:
+            pDat->cameraPos.z -= moveStep;  // Move camera forward (negative Z)
+            break;
+        case VK_DOWN:
+            pDat->cameraPos.z += moveStep;  // Move camera backward (positive Z)
+            break;
+        case VK_LEFT:
+            pDat->cameraPos.x -= moveStep;  // Move camera left
+            break;
+        case VK_RIGHT:
+            pDat->cameraPos.x += moveStep;  // Move camera right
+            break;
+        case 'W': // move forward
+            pDat->cameraPos.x += pDat->forward.x * moveStep;
+            pDat->cameraPos.z += pDat->forward.z * moveStep;
+            break;
+
+        case 'S': // move backward
+            pDat->cameraPos.x -= pDat->forward.x * moveStep;
+            pDat->cameraPos.z -= pDat->forward.z * moveStep;
+            break;
+
+        case 'A': // strafe left
+            pDat->cameraPos.x -= pDat->right.x * moveStep;
+            pDat->cameraPos.z -= pDat->right.z * moveStep;
+            break;
+
+        case 'D': // strafe right
+            pDat->cameraPos.x += pDat->right.x * moveStep;
+            pDat->cameraPos.z += pDat->right.z * moveStep;
+            break;
+        }
+
+        InvalidateRect(hwnd, NULL, FALSE);  // Request repaint with new camera position
+        break;
+    }
 
     case WM_PAINT: {
         PAINTSTRUCT ps;
@@ -289,36 +406,55 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         ClearBackbufferWithWhite(pDat);
         ClearZBuffer(pDat);
 
-        Vector3 eye = { 0.0f, 0.5f, 100.0f };
-        Vector3 target = { 0.0f, 0.0f, 0.0f };
-        Vector3 up = { 0.0f, 1.0f, 0.0f };
-        Matrix4x4 view = LookAt(eye, target, up);
+        // Compute forward vector with pitch and yaw
+        pDat->forward = (Vector3){
+            cosf(pDat->pitch) * sinf(pDat->yaw),
+            sinf(pDat->pitch),
+            cosf(pDat->pitch) * cosf(pDat->yaw)
+        };
 
-        float spacing = 2.0f;    // Distance between cubes
-        int baseCount = 4;       // Number of cubes at pyramid base
-        float cubeHeight = 2.0f; // Height of each cube
+        // Compute right vector perpendicular to forward on horizontal plane
+        pDat->right = (Vector3){
+            sinf(pDat->yaw - 3.14159265f / 2.0f),
+            0.0f,
+            cosf(pDat->yaw - 3.14159265f / 2.0f)
+        };
+
+        Vector3 target = (Vector3){
+            pDat->cameraPos.x + pDat->forward.x,
+            pDat->cameraPos.y + pDat->forward.y,
+            pDat->cameraPos.z + pDat->forward.z
+        };
+
+        Vector3 up = { 0.0f, 1.0f, 0.0f };
+        Matrix4x4 view = LookAt(pDat->cameraPos, target, up);
+
+        float spacing = 2.0f;
+        int baseCount = 9;
+        float cubeHeight = 2.0f;
 
         for (int layer = 0; layer < baseCount; ++layer) {
-            int cubesPerSide = baseCount - layer; // Decreasing cubes per side
-            float y = cubeHeight * layer;         // Y grows *up* each layer
+            int cubesPerSide = baseCount - layer;
+            float y = cubeHeight * layer;      // Pyramid grows up
 
-            float offset = (cubesPerSide - 1) * spacing * 0.5f; // Center offset
+            float offset = (cubesPerSide - 1) * spacing * 0.5f;
 
             for (int row = 0; row < cubesPerSide; ++row) {
                 for (int col = 0; col < cubesPerSide; ++col) {
                     float x = (row * spacing) - offset;
                     float z = (col * spacing) - offset;
 
-                    Matrix4x4 T = TranslationMatrix(x, y - 4.0f, z);
+                    Matrix4x4 T = TranslationMatrix(x, y, z);
                     Matrix4x4 S = ScalingMatrix(1.0f, 1.0f, 1.0f);
                     Matrix4x4 model = MatrixMultiply(S, T);
 
-                    DrawTriangles(pDat, model);
+                    Matrix4x4 modelView = MatrixMultiply(model, view);
+
+                    DrawTriangles(pDat, modelView);
                 }
             }
         }
 
-        // Копируем из backbuffer в окно
         BitBlt(hdc, 0, 0, pDat->width, pDat->height, pDat->hdcMem, 0, 0, SRCCOPY);
 
         EndPaint(hwnd, &ps);
@@ -408,18 +544,51 @@ Vector3 Normalize(Vector3 v) {
     return v;
 }
 
+static Vector4 MultiplyMatrixVector(Matrix4x4 m, Vector4 v) {
+    Vector4 r;
+    r.x = m.m[0][0] * v.x + m.m[0][1] * v.y + m.m[0][2] * v.z + m.m[0][3] * v.w;
+    r.y = m.m[1][0] * v.x + m.m[1][1] * v.y + m.m[1][2] * v.z + m.m[1][3] * v.w;
+    r.z = m.m[2][0] * v.x + m.m[2][1] * v.y + m.m[2][2] * v.z + m.m[2][3] * v.w;
+    r.w = m.m[3][0] * v.x + m.m[3][1] * v.y + m.m[3][2] * v.z + m.m[3][3] * v.w;
+    return r;
+}
+
+Matrix4x4 PerspectiveMatrix(float fovRadians, float aspect, float nearPlane, float farPlane) {
+    float f = 1.0f / tanf(fovRadians / 2.0f);
+    float nf = 1.0f / (nearPlane - farPlane);
+
+    Matrix4x4 mat = { 0 };
+
+    mat.m[0][0] = f / aspect;
+    mat.m[1][1] = f;
+    mat.m[2][2] = (farPlane + nearPlane) * nf;
+    mat.m[2][3] = -1.0f;
+    mat.m[3][2] = (2.0f * farPlane * nearPlane) * nf;
+
+    return mat;
+}
+
 // Проекция с проверкой деления на ноль и отрицательных значений
 Vector3 Project(WindowData* pDat, Vector3 v) {
-    float denom = VIEWER_DISTANCE + v.z;
-    if (denom < 0.1f) denom = 0.1f; // безопасное значение
+    // Convert Vector3 to Vector4 for matrix multiplication
+    Vector4 vec = { v.x, v.y, v.z, 1.0f };
+    Vector4 p = MultiplyMatrixVector(pDat->projection, vec);
 
-    float factor = FOV / denom;
+    // Perspective divide
+    if (p.w == 0.0f) p.w = 0.0001f;  // prevent division by zero
 
-    return (Vector3) {
-        v.x* factor + pDat->width / 2.0f,
-            -v.y * factor + pDat->height / 2.0f,
-            v.z
-    };
+    float inv_w = 1.0f / p.w;
+
+    // NDC coordinates [-1..1]
+    float ndcX = p.x * inv_w;
+    float ndcY = p.y * inv_w;
+    float ndcZ = p.z * inv_w; // may be used for depth testing
+
+    // Map to screen coords
+    float screenX = (ndcX * 0.5f + 0.5f) * pDat->width;
+    float screenY = (1.0f - (ndcY * 0.5f + 0.5f)) * pDat->height;
+
+    return (Vector3) { screenX, screenY, ndcZ };
 }
 
 // Backface culling
@@ -563,6 +732,23 @@ Matrix4x4 LookAt(Vector3 eye, Vector3 target, Vector3 up) {
 
     return view;
 }
+
+/*
+Matrix4x4 LookAt(Vector3 eye, Vector3 target, Vector3 up) {
+    Vector3 zaxis = Normalize(Subtract(eye, target));       // forward
+    Vector3 xaxis = Normalize(CrossProduct(up, zaxis));     // right
+    Vector3 yaxis = CrossProduct(zaxis, xaxis);             // up corrected
+
+    Matrix4x4 view = {
+        xaxis.x, xaxis.y, xaxis.z, 0,
+        yaxis.x, yaxis.y, yaxis.z, 0,
+        zaxis.x, zaxis.y, zaxis.z, 0,
+        -DotProduct(xaxis, eye), -DotProduct(yaxis, eye), -DotProduct(zaxis, eye), 1
+    };
+
+    return view;
+}
+*/
 
 #endif
 
