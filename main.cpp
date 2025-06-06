@@ -7,43 +7,11 @@
 #include <stdlib.h>
 #include <assert.h>
 
+#include "mathlib/mathlib.h"
+
 // Константы окна и параметры куба
 #define WIDTH 640
 #define HEIGHT 480
-
-// Структуры
-typedef struct {
-    union {
-        float x, u;
-    };
-    union {
-        float y, v;
-    };
-} Vector2;
-
-typedef struct {
-    float x, y, z;
-} Vector3;
-
-typedef struct {
-    float x, y, z, w;
-} Vector4;
-
-typedef struct {
-    float m[4][4];
-} Matrix4x4;
-
-typedef struct {
-    int v1, v2, v3;
-    COLORREF color;
-} Triangle;
-
-typedef struct {
-    Vector3 worldPos;
-    Vector4 clipPos;
-    Vector2 uv;
-    float invW;
-} VertexOut;
 
 typedef struct _tagObject {
     Vector3* vertexBuffer;
@@ -56,12 +24,6 @@ typedef struct _tagObject {
     size_t normalBufferCount;
     size_t indexBufferCount;
 } Object;
-
-static float angleX = 0.0f;
-static float angleY = 0.0f;
-
-#define RECTWIDTH(rc) ((rc).right - (rc).left)
-#define RECTHEIGHT(rc) ((rc).bottom - (rc).top)
 
 typedef struct _WindowData {
     HWND hWnd;
@@ -84,6 +46,12 @@ typedef struct _WindowData {
     Matrix4x4 projection;
 } WindowData;
 
+static float angleX = 0.0f;
+static float angleY = 0.0f;
+
+#define RECTWIDTH(rc) ((rc).right - (rc).left)
+#define RECTHEIGHT(rc) ((rc).bottom - (rc).top)
+
 /******************************************************************************
  * FORWARD DECLARATIONS                                                       *
  ******************************************************************************/
@@ -100,31 +68,6 @@ void CALLBACK TimerProc(HWND hwnd, UINT uMsg, UINT_PTR idEvent, DWORD dwTime);
 // Color util forward declarations
 #if 1
 COLORREF ShadeColor(COLORREF color, float intensity);
-#endif
-
-// Math forward declarations
-#if 1
-Vector3 CrossProduct(Vector3 a, Vector3 b);
-Vector3 Subtract(Vector3 a, Vector3 b);
-float DotProduct(Vector3 a, Vector3 b);
-float VectorLength(Vector3 v);
-Vector3 Normalize(Vector3 v);
-Vector4 MultiplyMatrixVector(Matrix4x4 m, Vector4 v);
-Matrix4x4 PerspectiveMatrix(float fovRadians, float aspect, float nearPlane, float farPlane);
-Vector3 Project(WindowData* pDat, Vector3 v);
-bool IsTriangleVisible(Vector3* pts, Vector3 cameraPos);
-Vector3 RotateVertex(Vector3 v, float ax, float ay);
-Vector3 ComputeNormal(Vector3 a, Vector3 b, Vector3 c);
-Matrix4x4 IdentityMatrix();
-Matrix4x4 TranslationMatrix(float x, float y, float z);
-Matrix4x4 ScalingMatrix(float sx, float sy, float sz);
-Matrix4x4 RotationX(float angleRad);
-Matrix4x4 RotationY(float angleRad);
-Matrix4x4 RotationZ(float angleRad);
-Matrix4x4 MatrixMultiply(Matrix4x4 a, Matrix4x4 b);
-Vector3 TransformVertex(Vector3 v, Matrix4x4 m);
-Vector4 TransformVertex4(Vector3 v, Matrix4x4 m);
-Matrix4x4 LookAt(Vector3 eye, Vector3 target, Vector3 up);
 #endif
 
 void* GrowArray(void* array, size_t elemSize, size_t* capacity, size_t count);
@@ -295,7 +238,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
         pDat->projection = PerspectiveMatrix(fovRadians, aspect, nearPlane, farPlane);
 
-        pDat->cameraPos = (Vector3){ -6.0f, 6.0f, 6.0f };
+        pDat->cameraPos = (Vector3){ -12.0f, 24.0f, 72.0f };
         {
             Vector3 toTarget = Normalize((Vector3) {
                 0.0f - pDat->cameraPos.x,
@@ -322,6 +265,11 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
     case WM_SIZE:
     {
+        pDat->width = (unsigned int)(short)LOWORD(lParam);
+        pDat->height = (unsigned int)(short)HIWORD(lParam);
+
+        if (pDat->height == 0) pDat->height = 1; // prevent divide by zero
+
         float fovDegrees = 70.0f;
         float fovRadians = fovDegrees * (3.1415f / 180.0f);
         float aspect = (float)pDat->width / (float)pDat->height;
@@ -334,34 +282,49 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         return 0;
 
     case WM_LBUTTONDOWN:
+    {
         SetCapture(hwnd);
         pDat->bMouseCaptured = TRUE;
-        pDat->lastMousePos.x = (int)(short)LOWORD(lParam);
-        pDat->lastMousePos.y = (int)(short)HIWORD(lParam);
+
+        RECT rcClient = { 0 };
+        GetClientRect(hwnd, &rcClient);
+        POINT center = { RECTWIDTH(rcClient) / 2, RECTHEIGHT(rcClient) / 2 };
+        ClientToScreen(hwnd, &center);
+
+        pDat->lastMousePos = center;
         ShowCursor(FALSE);
+    }
         return 0;
 
     case WM_MOUSEMOVE:
         if (pDat->bMouseCaptured) {
-            int x = (int)(short)LOWORD(lParam);
-            int y = (int)(short)HIWORD(lParam);
+            RECT rcClient = { 0 };
+            GetClientRect(hwnd, &rcClient);
+            POINT center = { RECTWIDTH(rcClient) / 2, RECTHEIGHT(rcClient) / 2 };
+            ClientToScreen(hwnd, &center);
 
-            int dx = x - pDat->lastMousePos.x;
-            int dy = y - pDat->lastMousePos.y;
+            // Get current mouse position in screen coords
+            POINT currentPos;
+            GetCursorPos(&currentPos);
+
+            int dx = currentPos.x - center.x;
+            int dy = currentPos.y - center.y;
 
             float sensitivity = 0.005f;
 
             pDat->yaw -= dx * sensitivity;
-            pDat->pitch += -dy * sensitivity; // invert Y axis if needed
+            pDat->pitch += -dy * sensitivity;
 
-            // Clamp pitch to [-89°, 89°] in radians approx. [-1.55, 1.55]
             if (pDat->pitch > 1.55f) pDat->pitch = 1.55f;
             if (pDat->pitch < -1.55f) pDat->pitch = -1.55f;
 
-            pDat->lastMousePos.x = x;
-            pDat->lastMousePos.y = y;
+            // Reset mouse cursor to center for next delta measurement
+            SetCursorPos(center.x, center.y);
 
-            InvalidateRect(hwnd, NULL, FALSE); // trigger repaint to update view
+            // We keep lastMousePos at center or skip it because we always recenter
+            pDat->lastMousePos = center;
+
+            InvalidateRect(hwnd, NULL, FALSE);
         }
         return 0;
 
@@ -461,14 +424,14 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         Vector3 up = { 0.0f, 1.0f, 0.0f };
         Matrix4x4 view = LookAt(pDat->cameraPos, target, up);
 
-        float spacing = 1.0f;
-        int baseCount = 5;
+        float spacing = 2.0f;
+        int baseCount = 11;
         float cubeHeight = 2.0f;
 
         if (1) {
-            for (int layer = 0; layer < baseCount; ++layer) {
+            for (int layer = 0; layer < baseCount; layer+=2) {
                 int cubesPerSide = baseCount - layer;
-                float y = cubeHeight * layer;      // Pyramid grows up
+                float y = cubeHeight * (layer /2);      // Pyramid grows up
 
                 float offset = (cubesPerSide - 1) * spacing * 0.5f;
 
@@ -481,18 +444,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                         Matrix4x4 S = ScalingMatrix(1.0f, 1.0f, 1.0f);
                         Matrix4x4 model = MatrixMultiply(S, T);
 
-                        Matrix4x4 identity = IdentityMatrix();
-
-                        DrawTriangles(pDat, identity, view, pDat->projection);
+                        DrawTriangles(pDat, model, view, pDat->projection);
                     }
                 }
             }
-        }
-        else
-        {
-            Matrix4x4 modelIdent = TranslationMatrix(0.5f, 0.0f, 0.0f);
-            DrawTriangles(pDat, modelIdent, view, pDat->projection);
-            // This should at least draw *one* cube at the origin.
         }
 
         BitBlt(hdc, 0, 0, pDat->width, pDat->height, pDat->hdcMem, 0, 0, SRCCOPY);
@@ -545,268 +500,6 @@ COLORREF ShadeColor(COLORREF color, float intensity) {
 
     return RGB(r, g, b);
 }
-#endif
-
-/******************************************************************************
- * MATH                                                                       *
- ******************************************************************************/
-#if 1
-Vector3 CrossProduct(Vector3 a, Vector3 b) {
-    Vector3 res;
-    res.x = a.y * b.z - a.z * b.y;
-    res.y = a.z * b.x - a.x * b.z;
-    res.z = a.x * b.y - a.y * b.x;
-    return res;
-}
-
-Vector3 Subtract(Vector3 a, Vector3 b) {
-    Vector3 res = { a.x - b.x, a.y - b.y, a.z - b.z };
-    return res;
-}
-
-float DotProduct(Vector3 a, Vector3 b) {
-    return a.x * b.x + a.y * b.y + a.z * b.z;
-}
-
-// Вспомогательная функция для длины вектора
-float VectorLength(Vector3 v) {
-    return sqrtf(v.x * v.x + v.y * v.y + v.z * v.z);
-}
-
-// Нормализация вектора
-Vector3 Normalize(Vector3 v) {
-    float len = sqrtf(v.x * v.x + v.y * v.y + v.z * v.z);
-    if (len > 1e-6f) {
-        v.x /= len;
-        v.y /= len;
-        v.z /= len;
-    }
-    return v;
-}
-
-static Vector4 MultiplyMatrixVector(Matrix4x4 m, Vector4 v) {
-    Vector4 r;
-    r.x = m.m[0][0] * v.x + m.m[0][1] * v.y + m.m[0][2] * v.z + m.m[0][3] * v.w;
-    r.y = m.m[1][0] * v.x + m.m[1][1] * v.y + m.m[1][2] * v.z + m.m[1][3] * v.w;
-    r.z = m.m[2][0] * v.x + m.m[2][1] * v.y + m.m[2][2] * v.z + m.m[2][3] * v.w;
-    r.w = m.m[3][0] * v.x + m.m[3][1] * v.y + m.m[3][2] * v.z + m.m[3][3] * v.w;
-    return r;
-}
-
-Matrix4x4 PerspectiveMatrix(float fovRadians, float aspect, float nearPlane, float farPlane) {
-    float f = 1.0f / tanf(fovRadians / 2.0f);
-    float nf = 1.0f / (nearPlane - farPlane);
-
-    Matrix4x4 mat = { 0 };
-
-    mat.m[0][0] = f / aspect;
-    mat.m[1][1] = f;
-    mat.m[2][2] = (farPlane + nearPlane) * nf;
-    mat.m[2][3] = -1.0f;
-    mat.m[3][2] = (2.0f * farPlane * nearPlane) * nf;
-
-    return mat;
-}
-
-// Проекция с проверкой деления на ноль и отрицательных значений
-Vector3 Project(WindowData* pDat, Vector3 v) {
-    // Convert Vector3 to Vector4 for matrix multiplication
-    Vector4 vec = { v.x, v.y, v.z, 1.0f };
-    Vector4 p = MultiplyMatrixVector(pDat->projection, vec);
-
-    // Perspective divide
-    if (p.w == 0.0f) p.w = 0.0001f;  // prevent division by zero
-
-    float inv_w = 1.0f / p.w;
-
-    // NDC coordinates [-1..1]
-    float ndcX = p.x * inv_w;
-    float ndcY = p.y * inv_w;
-    float ndcZ = p.z * inv_w; // may be used for depth testing
-
-    // Map to screen coords
-    float screenX = (ndcX * 0.5f + 0.5f) * pDat->width;
-    float screenY = (1.0f - (ndcY * 0.5f + 0.5f)) * pDat->height;
-
-    return (Vector3) { screenX, screenY, ndcZ };
-}
-
-// Backface culling
-bool IsTriangleVisible(Vector3* pts, Vector3 cameraPos)
-{
-    Vector3 v0v1 = Subtract(pts[1], pts[0]);
-    Vector3 v0v2 = Subtract(pts[2], pts[0]);
-    Vector3 normal = Normalize(CrossProduct(v0v1, v0v2));
-
-    Vector3 viewVec = Normalize(Subtract(cameraPos, pts[0]));
-    float   dot = DotProduct(normal, viewVec);
-
-    // If dot < 0 ⇒ front‐face (the normal “points toward” the camera)
-    return (dot < 0.0f);
-}
-
-// Вращение вершины по углам ax и ay
-Vector3 RotateVertex(Vector3 v, float ax, float ay) {
-    Vector3 res = v;
-
-    // Вращение вокруг X
-    float cosX = cosf(ax);
-    float sinX = sinf(ax);
-    float y = res.y * cosX - res.z * sinX;
-    float z = res.y * sinX + res.z * cosX;
-    res.y = y;
-    res.z = z;
-
-    // Вращение вокруг Y
-    float cosY = cosf(ay);
-    float sinY = sinf(ay);
-    float x = res.x * cosY + res.z * sinY;
-    z = -res.x * sinY + res.z * cosY;
-    res.x = x;
-    res.z = z;
-
-    return res;
-}
-
-// Вычисление нормали к треугольнику по трём вершинам (в мировых координатах)
-Vector3 ComputeNormal(Vector3 a, Vector3 b, Vector3 c) {
-    Vector3 ab = Subtract(b, a);
-    Vector3 ac = Subtract(c, a);
-    Vector3 normal = CrossProduct(ab, ac);
-
-    // Added explicit tolerance check for degenerate triangles
-    if (VectorLength(normal) < 1e-6f)
-        return (Vector3) { 0, 0, 0 }; // Avoid normalizing zero vectors
-
-    return Normalize(normal);
-}
-
-Matrix4x4 IdentityMatrix()
-{
-    Matrix4x4 mat = { 0 };
-    for (int i = 0; i < 4; ++i)
-        mat.m[i][i] = 1.0f;
-    return mat;
-}
-
-Matrix4x4 TranslationMatrix(float x, float y, float z) {
-    Matrix4x4 mat = IdentityMatrix();
-    mat.m[3][0] = x;
-    mat.m[3][1] = y;
-    mat.m[3][2] = z;
-    return mat;
-}
-
-Matrix4x4 ScalingMatrix(float sx, float sy, float sz) {
-    Matrix4x4 mat = { 0 };
-    mat.m[0][0] = sx;
-    mat.m[1][1] = sy;
-    mat.m[2][2] = sz;
-    mat.m[3][3] = 1.0f;
-    return mat;
-}
-
-Matrix4x4 RotationX(float angleRad) {
-    Matrix4x4 mat = IdentityMatrix();
-    float c = cosf(angleRad);
-    float s = sinf(angleRad);
-    mat.m[1][1] = c;
-    mat.m[1][2] = s;
-    mat.m[2][1] = -s;
-    mat.m[2][2] = c;
-    return mat;
-}
-
-Matrix4x4 RotationY(float angleRad) {
-    Matrix4x4 mat = IdentityMatrix();
-    float c = cosf(angleRad);
-    float s = sinf(angleRad);
-    mat.m[0][0] = c;
-    mat.m[0][2] = -s;
-    mat.m[2][0] = s;
-    mat.m[2][2] = c;
-    return mat;
-}
-
-Matrix4x4 RotationZ(float angleRad) {
-    Matrix4x4 mat = IdentityMatrix();
-    float c = cosf(angleRad);
-    float s = sinf(angleRad);
-    mat.m[0][0] = c;
-    mat.m[0][1] = s;
-    mat.m[1][0] = -s;
-    mat.m[1][1] = c;
-    return mat;
-}
-
-Matrix4x4 MatrixMultiply(Matrix4x4 a, Matrix4x4 b) {
-    Matrix4x4 result = { 0 };
-    for (int row = 0; row < 4; ++row) {
-        for (int col = 0; col < 4; ++col) {
-            for (int k = 0; k < 4; ++k) {
-                result.m[row][col] += a.m[row][k] * b.m[k][col];
-            }
-        }
-    }
-    return result;
-}
-
-Vector3 TransformVertex(Vector3 v, Matrix4x4 m) {
-    Vector3 r;
-    r.x = v.x * m.m[0][0] + v.y * m.m[1][0] + v.z * m.m[2][0] + m.m[3][0];
-    r.y = v.x * m.m[0][1] + v.y * m.m[1][1] + v.z * m.m[2][1] + m.m[3][1];
-    r.z = v.x * m.m[0][2] + v.y * m.m[1][2] + v.z * m.m[2][2] + m.m[3][2];
-    return r;
-}
-
-Vector4 TransformVertex4(Vector3 v, Matrix4x4 m) {
-    Vector4 in = { v.x, v.y, v.z, 1.0f };
-    return MultiplyMatrixVector(m, in);
-}
-
-Matrix4x4 LookAt(Vector3 eye, Vector3 target, Vector3 up) {
-    // 1) Compute camera axes in world‐space
-    //    We want a right‐handed coordinate frame where:
-    //      zaxis = normalize(eye – target)   (“backwards” direction)
-    //      xaxis = normalize(up × zaxis)     (right direction)
-    //      yaxis = zaxis × xaxis             (true “up”)
-    Vector3 zaxis = Normalize(Subtract(eye, target));   // "back"
-    Vector3 xaxis = Normalize(CrossProduct(up, zaxis)); // "right"
-    Vector3 yaxis = CrossProduct(zaxis, xaxis);         // "up"
-
-    // 2) Build a row‐major 4×4 view matrix so that
-    //      (viewMatrix * [vx, vy, vz, 1]^T) =
-    //        [ dot(xaxis, v–eye),  dot(yaxis, v–eye),  dot(zaxis, v–eye),  1 ]^T
-    //    which puts 'eye' at the origin in view‐space, looking toward –Z (i.e. down –zaxis).
-    Matrix4x4 view;
-    // Row 0: transform world→Xview, plus translation
-    view.m[0][0] = xaxis.x;
-    view.m[0][1] = xaxis.y;
-    view.m[0][2] = xaxis.z;
-    view.m[0][3] = -DotProduct(xaxis, eye);
-
-    // Row 1: transform world→Yview, plus translation
-    view.m[1][0] = yaxis.x;
-    view.m[1][1] = yaxis.y;
-    view.m[1][2] = yaxis.z;
-    view.m[1][3] = -DotProduct(yaxis, eye);
-
-    // Row 2: transform world→Zview, plus translation
-    view.m[2][0] = zaxis.x;
-    view.m[2][1] = zaxis.y;
-    view.m[2][2] = zaxis.z;
-    view.m[2][3] = -DotProduct(zaxis, eye);
-
-    // Row 3: because this is an affine transform, bottom row is (0,0,0,1)
-    view.m[3][0] = 0.0f;
-    view.m[3][1] = 0.0f;
-    view.m[3][2] = 0.0f;
-    view.m[3][3] = 1.0f;
-
-    return view;
-}
-
-
 #endif
 
 /******************************************************************************
@@ -1177,93 +870,78 @@ void DrawPixel(WindowData* pDat, int x, int y, float z, COLORREF color) {
 
 void RasterizeTriangleTextured(
     WindowData* pDat,
-    Vector3     pts[3],      // .x,.y in screen pixels; .z = NDC.z in [−1..+1]
-    float       invWs[3],    // 1/clip.w at each vertex
-    Vector2     uvs[3],      // UV coords [0..1] at each vertex
-    BYTE* texture,     // raw 24-bit BMP data (BGR, row aligned to 4 bytes)
-    int         texWidth,    // e.g. 16
-    int         texHeight    // e.g. 16
-)
+    Vector3 pts[3],      // screen.x,y in pixels; .z = NDC.z [-1..+1]
+    float invWs[3],      // 1/clip.w at each vertex
+    Vector2 uvs[3],      // UV coords [0..1]
+    BYTE* texture,       // raw 24-bit BMP data (BGR, row aligned)
+    int texWidth,
+    int texHeight)
 {
-    // 1) Compute the bounding box in integer pixels
+    // 1) Compute bounding box in integer pixels
     int minX = (int)fmaxf(0.0f, floorf(fminf(fminf(pts[0].x, pts[1].x), pts[2].x)));
     int maxX = (int)fminf((float)(pDat->width - 1), ceilf(fmaxf(fmaxf(pts[0].x, pts[1].x), pts[2].x)));
     int minY = (int)fmaxf(0.0f, floorf(fminf(fminf(pts[0].y, pts[1].y), pts[2].y)));
     int maxY = (int)fminf((float)(pDat->height - 1), ceilf(fmaxf(fmaxf(pts[0].y, pts[1].y), pts[2].y)));
 
-    // 2) Precompute the barycentric denominator
-    float x1 = pts[0].x, y1 = pts[0].y;
-    float x2 = pts[1].x, y2 = pts[1].y;
-    float x3 = pts[2].x, y3 = pts[2].y;
-    float denom = (y2 - y3) * (x1 - x3) + (x3 - x2) * (y1 - y3);
-    if (fabsf(denom) < 1e-6f) {
-        // Degenerate or nearly zero‐area triangle; skip entirely
+    Vector2 a = { pts[0].x, pts[0].y };
+    Vector2 b = { pts[1].x, pts[1].y };
+    Vector2 c = { pts[2].x, pts[2].y };
+
+    // Early exit if degenerate triangle (optional)
+    Barycentric dummy = ComputeBarycentrics(a, b, c, a); // just to compute denom
+    if (fabsf(dummy.lambda1 + dummy.lambda2 + dummy.lambda3 - 1.0f) > 1.01f) {
+        // Could alternatively check denom inside ComputeBarycentrics
         return;
     }
 
-    // 3) Loop over every pixel in that bounding‐box
+    // 3) Loop over every pixel in bounding box
     for (int y = minY; y <= maxY; ++y) {
         for (int x = minX; x <= maxX; ++x) {
+            Vector2 p = { (float)x + 0.5f, (float)y + 0.5f }; // sample center of pixel
 
-            // 3.a) Compute barycentric λ1, λ2, λ3
-            float lambda1 = ((y2 - y3) * (x - x3) + (x3 - x2) * (y - y3)) / denom;
-            float lambda2 = ((y3 - y1) * (x - x3) + (x1 - x3) * (y - y3)) / denom;
-            float lambda3 = 1.0f - lambda1 - lambda2;
+            // 3.a) Compute barycentric coordinates using your helper
+            Barycentric bary = ComputeBarycentrics(p, a, b, c);
 
-            // 3.b) If any weight is negative, (x,y) lies outside the triangle
-            if (lambda1 < 0.0f || lambda2 < 0.0f || lambda3 < 0.0f) {
+            // 3.b) Cull pixels outside triangle
+            if (bary.lambda1 < 0.0f || bary.lambda2 < 0.0f || bary.lambda3 < 0.0f) {
                 continue;
             }
 
-            // 4) Reconstruct NDC.z at (x,y) via barycentric interpolation
-            //    pts[j].z is the NDC.z for vertex j in [−1..+1].
-            float ndcZ = lambda1 * pts[0].z
-                + lambda2 * pts[1].z
-                + lambda3 * pts[2].z;
+            // 4) Reconstruct NDC.z at pixel
+            float ndcZ = bary.lambda1 * pts[0].z +
+                bary.lambda2 * pts[1].z +
+                bary.lambda3 * pts[2].z;
 
-            // 5) Depth‐test: NDC.z is in [−1..+1], where −1 is near, +1 is far.
             int index = y * pDat->width + x;
+
+            // 5) Depth test
             if (ndcZ >= pDat->zBuffer[index]) {
                 continue;
             }
 
-            // 6) Interpolate 1/w at (x,y):
-            //    invWs[j] = 1.0f / clip.w at each vertex
-            float invW = lambda1 * invWs[0]
-                + lambda2 * invWs[1]
-                + lambda3 * invWs[2];
+            // 6 & 7) Interpolate perspective-correct UV using your helper
+            Vector2 uv = InterpolateUV(uvs, invWs, &bary);
 
-            // 7) Reconstruct perspective‐correct UV at (x,y):
-            //    We first interpolate (u * invW) and (v * invW), then divide by invW.
-            float u = (lambda1 * (uvs[0].x * invWs[0])
-                + lambda2 * (uvs[1].x * invWs[1])
-                + lambda3 * (uvs[2].x * invWs[2])) / invW;
+            // 8) Clamp UV [0..1]
+            uv.x = fmaxf(0.0f, fminf(1.0f, uv.x));
+            uv.y = fmaxf(0.0f, fminf(1.0f, uv.y));
 
-            float v = (lambda1 * (uvs[0].y * invWs[0])
-                + lambda2 * (uvs[1].y * invWs[1])
-                + lambda3 * (uvs[2].y * invWs[2])) / invW;
+            // 9) Convert UV to texel indices
+            int texX = (int)(uv.x * (texWidth - 1));
+            int texY = (int)((1.0f - uv.y) * (texHeight - 1)); // flip v
 
-            // 8) Clamp to [0..1], to avoid sampling outside the texture
-            u = fmaxf(0.0f, fminf(1.0f, u));
-            v = fmaxf(0.0f, fminf(1.0f, v));
-
-            // 9) Convert UV to integer texel indices in [0 .. texWidth-1], [0 .. texHeight-1]
-            int texX = (int)(u * (texWidth - 1));
-            int texY = (int)((1.0f - v) * (texHeight - 1));
-            // (Note: we flip v so v=0 is bottom and v=1 is top of the BMP.)
-
-            // 10) Fetch from the 24-bit BMP (each row is 4-byte aligned):
+            // 10) Fetch texel from BMP texture (4-byte aligned rows)
             int rowBytes = ((texWidth * 3 + 3) & ~3);
             BYTE* pixel = &texture[texY * rowBytes + texX * 3];
 
-            // 11) Write final pixel: update depth & copy BGR → BGRA
+            // 11) Write pixel & update zBuffer
             pDat->zBuffer[index] = ndcZ;
 
             unsigned char* dst = (unsigned char*)pDat->pPixels + index * 4;
             dst[0] = pixel[0];   // B
             dst[1] = pixel[1];   // G
             dst[2] = pixel[2];   // R
-            dst[3] = 255;        // A (fully opaque)
+            dst[3] = 255;        // A
         }
     }
 }
