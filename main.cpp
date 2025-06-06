@@ -60,7 +60,28 @@ typedef struct _WindowData {
     float pitch;
     Matrix4x4 projection;
     World world;
+
+    float cameraFootY;       // Camera's foot position
+    float verticalVelocity;  // Y-axis velocity (for jump/gravity)
+    BOOL  isOnGround;        // Is camera touching ground
 } WindowData;
+
+void UpdatePhysics(WindowData* pDat, float deltaTime)
+{
+    const float gravity = -9.8f;
+    const float groundY = 2.5f;
+
+    if (!pDat->isOnGround) {
+        pDat->verticalVelocity += gravity * deltaTime;
+        pDat->cameraPos.y += pDat->verticalVelocity * deltaTime;
+
+        if (pDat->cameraPos.y <= groundY) {
+            pDat->cameraPos.y = groundY;
+            pDat->verticalVelocity = 0.0f;
+            pDat->isOnGround = TRUE;
+        }
+    }
+}
 
 #define WORLD_WIDTH 32
 #define WORLD_HEIGHT 32
@@ -181,7 +202,7 @@ void BuildHouse(World* world, Block wallBlock, Block roofBlock)
     int height = 5;
 
     BuildHollowRectangularWall(world, wallBlock, startX, startZ, width, depth, height);
-    BuildTriangularRoof(world, roofBlock, startX - 1, startZ, width + 2, depth + 2, height);
+    BuildTriangularRoof(world, roofBlock, startX - 1, startZ - 1, width + 2, depth + 2, height);
 }
 
 static float angleX = 0.0f;
@@ -372,7 +393,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         }
 
 
-        float fovDegrees = 70.0f;
+        float fovDegrees = 75.0f;
         float fovRadians = fovDegrees * (3.1415f / 180.0f);
         float aspect = (float)WIDTH / (float)HEIGHT;
         float nearPlane = 0.1f;
@@ -399,6 +420,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         pDat->object = LoadOBJ("cube.obj");
 
         InitWorld(&pDat->world);
+        World_InitFlatGround(&pDat->world, (Block) { .pTexture = pDat->dirtTexture });
         BuildHouse(&pDat->world, (Block) { .pTexture = pDat->planksTexture }, (Block) { .pTexture = pDat->bricksTexture });
 
         return TRUE;
@@ -415,11 +437,11 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
         if (pDat->height == 0) pDat->height = 1; // prevent divide by zero
 
-        float fovDegrees = 70.0f;
+        float fovDegrees = 75.0f;
         float fovRadians = fovDegrees * (3.1415f / 180.0f);
         float aspect = (float)pDat->width / (float)pDat->height;
         float nearPlane = 0.1f;
-        float farPlane = 1000.0f;
+        float farPlane = 100.0f;
 
         pDat->projection = PerspectiveMatrix(fovRadians, aspect, nearPlane, farPlane);
     }
@@ -496,6 +518,25 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         });
 
         switch (wParam) {
+
+        case 'W':  // Move forward on XZ plane
+            pDat->cameraPos.x += pDat->forward.x * moveStep;
+            pDat->cameraPos.z += pDat->forward.z * moveStep;
+            break;
+        case 'S':  // Move backward on XZ plane
+            pDat->cameraPos.x -= pDat->forward.x * moveStep;
+            pDat->cameraPos.z -= pDat->forward.z * moveStep;
+            break;
+        case 'A':  // Strafe left
+            pDat->cameraPos.x -= pDat->right.x * moveStep;
+            pDat->cameraPos.z -= pDat->right.z * moveStep;
+            break;
+        case 'D':  // Strafe right
+            pDat->cameraPos.x += pDat->right.x * moveStep;
+            pDat->cameraPos.z += pDat->right.z * moveStep;
+            break;
+
+            /*
         case 'W':  // move forward (along full forward direction, including Y)
             pDat->cameraPos.x += pDat->forward.x * moveStep;
             pDat->cameraPos.y += pDat->forward.y * moveStep;
@@ -514,11 +555,19 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             pDat->cameraPos.x += pDat->right.x * moveStep;
             pDat->cameraPos.z += pDat->right.z * moveStep;
             break;
+
+            */
         case VK_SHIFT:  // move down (world‐space Y)
             pDat->cameraPos.y -= moveStep;
             break;
         case VK_SPACE:  // move up (world‐space Y)
-            pDat->cameraPos.y += moveStep;
+            if (pDat->isOnGround) {
+                pDat->verticalVelocity = 5.0f;
+                pDat->isOnGround = FALSE;
+            }
+
+            /* Fly */
+            // pDat->cameraPos.y += moveStep;
             break;
         }
 
@@ -532,6 +581,25 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
         PAINTSTRUCT ps;
         HDC hdc = BeginPaint(hwnd, &ps);
+
+
+        // --- Add this timing block ---
+        static LARGE_INTEGER lastTime = { 0 };
+        LARGE_INTEGER currentTime, freq;
+        QueryPerformanceCounter(&currentTime);
+        QueryPerformanceFrequency(&freq);
+
+        float deltaTime = 0.016f; // fallback for first frame
+        if (lastTime.QuadPart != 0) {
+            deltaTime = (float)(currentTime.QuadPart - lastTime.QuadPart) / (float)freq.QuadPart;
+            if (deltaTime > 0.05f) deltaTime = 0.05f; // clamp to prevent huge jumps
+        }
+        lastTime = currentTime;
+
+        // --- Call physics update here ---
+        UpdatePhysics(pDat, deltaTime);
+
+
 
         ClearBackbufferWithWhite(pDat);
         ClearZBuffer(pDat);
