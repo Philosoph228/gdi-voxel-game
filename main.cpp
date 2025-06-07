@@ -64,6 +64,9 @@ typedef struct _WindowData {
     Vector4 light;
     bool enableClipping;
     bool enableWireframe;
+    bool flying;
+    bool skipNextMouseDelta;
+    float fov;
 
     float cameraFootY;       // Camera's foot position
     float verticalVelocity;  // Y-axis velocity (for jump/gravity)
@@ -118,21 +121,37 @@ Object LoadOBJ(const char* filename);
 #if 1
 void ClearBackbufferWithWhite(WindowData* pDat);
 void ClearZBuffer(WindowData* pDat);
+void DrawLine3D_ZBuffer(WindowData* pDat, Matrix4x4 view, Matrix4x4 proj, Vector3 a, Vector3 b, COLORREF color);
+void DrawLine(WindowData* pDat, int x0, int y0, int x1, int y1, BYTE r, BYTE g, BYTE b);
 void DrawPixel(WindowData* pDat, int x, int y, float z, COLORREF color);
+void DrawCube(WindowData* pDat,
+    Matrix4x4   model,          // model-to-world transform
+    Matrix4x4   view,           // world-to-view tranform
+    Matrix4x4   projection,     // view-to-clip (perspective)
+    BYTE* texture,
+    int visibleFaces);
 void DrawTriangles(WindowData* pDat, Matrix4x4 model, Matrix4x4 view, Matrix4x4 projection, BYTE* texture);
 #endif
 
 // World forward declarations
 #if 1
 void UpdatePhysics(WindowData* pDat, float deltaTime);
+bool RaycastBlock(
+    World* world,
+    Vector3 origin,
+    Vector3 direction,
+    float maxDistance,
+    Vector3* hitPos,
+    Vector3* hitNormal,
+    Block** outBlock);
 void InitWorld(World* world);
+Block* World_GetBlockAt(World* world, int x, int y, int z);
 void World_PlaceBlockAt(World* world, int x, int y, int z, Block block);
 void World_InitFlatGround(World* world, Block groundBlock);
 void BuildHollowRectangularWall(World* world, Block wallBlock,
     int startX, int startZ,
     int width, int depth,
     int wallHeight);
-void BuildRoof(World* world, Block roofBlock);
 void BuildTriangularRoof(World* world, Block roofBlock,
     int startX, int startZ, int width, int depth, int wallHeight);
 void BuildHouse(World* world, Block wallBlock, Block roofBlock);
@@ -148,6 +167,11 @@ void UpdateSunDirection(WindowData* pDat, float currentTimeSeconds, float cycleS
 static const WCHAR g_cszClassName[] = L"{49e3530c-3647-4a9d-a970-a002fb0bac74}";
 
 #if 1
+int main()
+{
+    return wWinMain(GetModuleHandle(NULL), NULL, NULL, SW_SHOWNORMAL);
+}
+
  // WinMain
 int APIENTRY wWinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE hPrevInstance, _In_ PWSTR pCmdLine, _In_ int nCmdShow) {
     RegisterSpinCubeClass(hInstance);
@@ -247,6 +271,121 @@ BYTE* LoadBMP(const char* filename, int* width, int* height) {
     return data;
 }
 
+#pragma push(pack, 1)
+typedef struct Settings {
+    Vector3 cameraPos;
+    float yaw;
+    float pitch;
+    float fov;
+} Settings;
+#pragma pop(pack)
+
+void SaveSettings(WindowData* pDat)
+{
+    Settings settings = { 0 };
+
+    settings.cameraPos = pDat->cameraPos;
+    settings.yaw = pDat->yaw;
+    settings.pitch = pDat->pitch;
+    settings.fov = pDat->fov;
+
+    FILE* fp = fopen("settings.dat", "wb");
+    if (fp == NULL)
+    {
+        return;
+    }
+
+    fwrite(&settings, sizeof(Settings), 1, fp);
+
+    fclose(fp);
+}
+
+void LoadSettings(WindowData* pDat)
+{
+    Settings settings = { 0 };
+
+    FILE* fp = fopen("settings.dat", "rb");
+    if (fp == NULL)
+    {
+        return;
+    }
+
+    fread(&settings, sizeof(Settings), 1, fp);
+
+    pDat->cameraPos = settings.cameraPos;
+    pDat->yaw = settings.yaw;
+    pDat->pitch = settings.pitch;
+    pDat->fov = settings.fov;
+
+    fclose(fp);
+}
+
+void DrawCubeWireframe(WindowData* pDat,
+    Matrix4x4 model,
+    Matrix4x4 view,
+    Matrix4x4 projection,
+    DWORD color,
+    int visibleFaces)
+{
+    // Per-face edge definitions (4 edges per face)
+    static const int faceEdges[6][4][2] = {
+        {{1,5},{5,6},{6,2},{2,1}}, // +X
+        {{0,4},{4,7},{7,3},{3,0}}, // -X
+        {{4,5},{5,6},{6,7},{7,4}}, // +Y
+        {{0,1},{1,2},{2,3},{3,0}}, // -Y
+        {{3,2},{2,6},{6,7},{7,3}}, // +Z
+        {{0,1},{1,5},{5,4},{4,0}}, // -Z
+    };
+
+    // Unit cube corners in model space
+    static const Vector3 cubeCorners[8] = {
+        {-1.0f,-1.0f,-1.0f}, {+1.0f,-1.0f,-1.0f},
+        {+1.0f,-1.0f,+1.0f}, {-1.0f,-1.0f,+1.0f},
+        {-1.0f,+1.0f,-1.0f}, {+1.0f,+1.0f,-1.0f},
+        {+1.0f,+1.0f,+1.0f}, {-1.0f,+1.0f,+1.0f},
+    };
+
+    // Transform cube corners to world space
+    Vector3 worldCorners[8];
+    for (int i = 0; i < 8; ++i) {
+        Vector4 transformed = TransformVertex4(cubeCorners[i], model);
+        worldCorners[i] = (Vector3){ transformed.x, transformed.y, transformed.z };
+    }
+
+    // Draw only visible face edges using 3D line rasterization with z-buffer
+    for (int face = 0; face < 6; ++face) {
+        if ((visibleFaces & (1 << face)) == 0) continue;
+
+        for (int e = 0; e < 4; ++e) {
+            int a = faceEdges[face][e][0];
+            int b = faceEdges[face][e][1];
+            DrawLine3D_ZBuffer(pDat, view, projection, worldCorners[a], worldCorners[b], color);
+        }
+    }
+}
+
+void DrawCrosshair(HDC hdc, RECT* rcClient)
+{
+    int x = (RECTWIDTH(*rcClient) - 16) / 2;
+    int y = (RECTHEIGHT(*rcClient) - 16) / 2;
+
+    int oldMode = SetROP2(hdc, R2_NOT);
+
+    LOGBRUSH lb = { 0 };
+    lb.lbStyle = BS_SOLID;
+    lb.lbColor = RGB(255, 255, 255); // Color is ignored in R2_NOT
+
+    HPEN hPen = ExtCreatePen(PS_GEOMETRIC | PS_SOLID | PS_ENDCAP_FLAT, 2, &lb, 0, NULL);
+    HPEN hPrevPen = SelectObject(hdc, hPen);
+    MoveToEx(hdc, x + 8, y, NULL);
+    LineTo(hdc, x + 8, y + 16);
+    MoveToEx(hdc, x, y + 8, NULL);
+    LineTo(hdc, x + 16, y + 8);
+    SelectObject(hdc, hPrevPen);
+
+    SetROP2(hdc, oldMode);
+}
+
  // Главное окно и цикл сообщений
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
@@ -274,15 +413,16 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         }
 
 
-        float fovDegrees = 75.0f;
-        float fovRadians = fovDegrees * (3.1415f / 180.0f);
+        LoadSettings(pDat);
+
+        float fovRadians = pDat->fov * (3.1415f / 180.0f);
         float aspect = (float)WIDTH / (float)HEIGHT;
         float nearPlane = 0.1f;
         float farPlane = 1000.0f;
 
         pDat->projection = PerspectiveMatrix(fovRadians, aspect, nearPlane, farPlane);
 
-        pDat->cameraPos = (Vector3){ -12.0f, 24.0f, 72.0f };
+        /*
         {
             Vector3 toTarget = Normalize((Vector3) {
                 0.0f - pDat->cameraPos.x,
@@ -292,6 +432,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             pDat->pitch = asinf(toTarget.y);
             pDat->yaw = atan2f(toTarget.x, toTarget.z);
         }
+        */
 
         if (!CreateBackbuffer(pDat, hwnd)) {
             MessageBox(hwnd, L"Failed to create backbuffer!", L"Error", MB_ICONERROR);
@@ -299,10 +440,12 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         }
 
         pDat->light = (Vector4){0.0f, -1.0f, 0.0f, 0.0f};
-
+        pDat->skipNextMouseDelta = false;
         pDat->object = LoadOBJ("cube.obj");
+        pDat->enableWireframe = true;
 
         InitWorld(&pDat->world);
+        //World_PlaceBlockAt(&pDat->world, 0, 0, 0, (Block) {.pTexture = pDat->bricksTexture});
         World_InitFlatGround(&pDat->world, (Block) { .pTexture = pDat->dirtTexture });
         BuildHouse(&pDat->world, (Block) { .pTexture = pDat->planksTexture }, (Block) { .pTexture = pDat->bricksTexture });
 
@@ -320,7 +463,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
         if (pDat->height == 0) pDat->height = 1; // prevent divide by zero
 
-        float fovDegrees = 75.0f;
+        float fovDegrees = pDat->fov;
         float fovRadians = fovDegrees * (3.1415f / 180.0f);
         float aspect = (float)pDat->width / (float)pDat->height;
         float nearPlane = 0.1f;
@@ -333,27 +476,82 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
     case WM_LBUTTONDOWN:
     {
-        SetCapture(hwnd);
-        pDat->bMouseCaptured = TRUE;
+        if (pDat->bMouseCaptured)
+        {
+            Vector3 hitBlock, normal;
+            Block* block = NULL;
+            if (RaycastBlock(&pDat->world, pDat->cameraPos, pDat->forward, 10.0f, &hitBlock, &normal, &block)) {
+                printf("Hit block at (%.1f, %.1f, %.1f)\n", hitBlock.x, hitBlock.y, hitBlock.z);
 
-        RECT rcClient = { 0 };
-        GetClientRect(hwnd, &rcClient);
-        POINT center = { RECTWIDTH(rcClient) / 2, RECTHEIGHT(rcClient) / 2 };
-        ClientToScreen(hwnd, &center);
+                // Example: highlight it or remove it
+                block->pTexture = NULL;
+            }
+        }
+        else {
+            SetCapture(hwnd);
+            pDat->bMouseCaptured = TRUE;
 
-        pDat->lastMousePos = center;
-        ShowCursor(FALSE);
+            RECT rcClient = { 0 };
+            GetClientRect(hwnd, &rcClient);
+
+            POINT center = { RECTWIDTH(rcClient) / 2, RECTHEIGHT(rcClient) / 2 };
+            ClientToScreen(hwnd, &center);
+            SetCursorPos(center.x, center.y);
+
+            pDat->lastMousePos = center;
+            pDat->skipNextMouseDelta = TRUE;  // 🚨 prevent spike after regrab
+            ShowCursor(FALSE);
+        }
+        
+    }
+    return 0;
+
+    case WM_RBUTTONDOWN:
+    {
+        if (!pDat->bMouseCaptured)
+            break;
+
+        Vector3 hitBlock, normal;
+        Block* hit = NULL;
+
+        if (RaycastBlock(&pDat->world, pDat->cameraPos, pDat->forward, 10.0f, &hitBlock, &normal, &hit)) {
+            // Target position for new block
+            int nx = (int)(hitBlock.x + normal.x);
+            int ny = (int)(hitBlock.y + normal.y);
+            int nz = (int)(hitBlock.z + normal.z);
+
+            // Bounds check
+            if (nx >= 0 && nx < WORLD_WIDTH &&
+                ny >= 0 && ny < WORLD_HEIGHT &&
+                nz >= 0 && nz < WORLD_DEPTH)
+            {
+                Block* target = World_GetBlockAt(&pDat->world, nx, ny, nz);
+                if (target && target->pTexture == NULL)
+                {
+                    // Place a block: choose a texture, e.g. dirt
+                    target->pTexture = pDat->dirtTexture;
+
+                    // Optional: request redraw
+                    InvalidateRect(hwnd, NULL, FALSE);
+                }
+            }
+        }
+        break;
     }
         return 0;
 
     case WM_MOUSEMOVE:
         if (pDat->bMouseCaptured) {
+            if (pDat->skipNextMouseDelta) {
+                pDat->skipNextMouseDelta = FALSE;
+                return 0;  // 🚫 Ignore first frame after capture
+            }
+
             RECT rcClient = { 0 };
             GetClientRect(hwnd, &rcClient);
             POINT center = { RECTWIDTH(rcClient) / 2, RECTHEIGHT(rcClient) / 2 };
             ClientToScreen(hwnd, &center);
 
-            // Get current mouse position in screen coords
             POINT currentPos;
             GetCursorPos(&currentPos);
 
@@ -361,17 +559,13 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             int dy = currentPos.y - center.y;
 
             float sensitivity = 0.005f;
-
             pDat->yaw -= dx * sensitivity;
             pDat->pitch += -dy * sensitivity;
 
             if (pDat->pitch > 1.55f) pDat->pitch = 1.55f;
             if (pDat->pitch < -1.55f) pDat->pitch = -1.55f;
 
-            // Reset mouse cursor to center for next delta measurement
             SetCursorPos(center.x, center.y);
-
-            // We keep lastMousePos at center or skip it because we always recenter
             pDat->lastMousePos = center;
 
             InvalidateRect(hwnd, NULL, FALSE);
@@ -385,7 +579,6 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             ReleaseCapture();
             pDat->bMouseCaptured = FALSE;
             ShowCursor(TRUE);
-            return 0;
         }
 
         // Always recompute forward & right from the latest yaw/pitch
@@ -400,7 +593,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             cosf(pDat->yaw - 3.14159265f / 2.0f)
         });
 
-        bool bFlying = true;
+        bool bFlying = pDat->flying;
 
         switch (wParam) {
 
@@ -442,6 +635,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         case 'V':   // Toggle wireframe
             pDat->enableWireframe = !pDat->enableWireframe;
             break;
+        case 'F':   // Toggle flying
+            pDat->flying = !pDat->flying;
+            break;
         case VK_SHIFT:  // move down (world‐space Y)
             if (bFlying)
             {
@@ -460,10 +656,41 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 }
             }
             break;
+        case 'Z':
+        {
+            pDat->fov -= 1.f;
+            float fovRadians = pDat->fov * (3.1415f / 180.0f);
+            float aspect = (float)pDat->width / (float)pDat->height;
+            float nearPlane = 0.1f;
+            float farPlane = 100.0f;
+
+            pDat->projection = PerspectiveMatrix(fovRadians, aspect, nearPlane, farPlane);
+        }
+            break;
+        case 'X':
+        {
+            pDat->fov += 1.f;
+            float fovRadians = pDat->fov * (3.1415f / 180.0f);
+            float aspect = (float)pDat->width / (float)pDat->height;
+            float nearPlane = 0.1f;
+            float farPlane = 100.0f;
+
+            pDat->projection = PerspectiveMatrix(fovRadians, aspect, nearPlane, farPlane);
+        }
+            break;
         }
 
         InvalidateRect(hwnd, NULL, FALSE); // redraw with updated camera
         break;
+    }
+
+    case WM_KILLFOCUS: {
+        if (pDat->bMouseCaptured) {
+            ReleaseCapture();
+            pDat->bMouseCaptured = FALSE;
+            ShowCursor(TRUE);
+        }
+        return 0;
     }
 
     case WM_PAINT: {
@@ -535,32 +762,101 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             pDat->bricksTexture,
             pDat->deepslateTexture
         };
- 
+
         for (int y = 0; y < WORLD_HEIGHT; ++y) {
             for (int z = 0; z < WORLD_DEPTH; ++z) {
                 for (int x = 0; x < WORLD_WIDTH; ++x) {
-                    Block* block = &pDat->world.chunk[
-                        x + z * WORLD_WIDTH + y * WORLD_WIDTH * WORLD_DEPTH
-                    ];
+                    Block* block = World_GetBlockAt(&pDat->world, x, y, z);
 
-                    if (block->pTexture == NULL)
-                        continue; // Skip empty blocks
+                    if (!block || block->pTexture == NULL)
+                        continue; // Skip empty blocks or out-of-bounds (shouldn't happen)
 
-                    // Create scale and translation matrices
+                    // Face culling using neighbors
+                    int visibleFaces = 0;
+                    if (!World_GetBlockAt(&pDat->world, x + 1, y, z) || World_GetBlockAt(&pDat->world, x + 1, y, z)->pTexture == NULL)
+                        visibleFaces |= (1 << 0); // +X
+                    if (!World_GetBlockAt(&pDat->world, x - 1, y, z) || World_GetBlockAt(&pDat->world, x - 1, y, z)->pTexture == NULL)
+                        visibleFaces |= (1 << 1); // -X
+                    if (!World_GetBlockAt(&pDat->world, x, y + 1, z) || World_GetBlockAt(&pDat->world, x, y + 1, z)->pTexture == NULL)
+                        visibleFaces |= (1 << 2); // +Y
+                    if (!World_GetBlockAt(&pDat->world, x, y - 1, z) || World_GetBlockAt(&pDat->world, x, y - 1, z)->pTexture == NULL)
+                        visibleFaces |= (1 << 3); // -Y
+                    if (!World_GetBlockAt(&pDat->world, x, y, z + 1) || World_GetBlockAt(&pDat->world, x, y, z + 1)->pTexture == NULL)
+                        visibleFaces |= (1 << 4); // +Z
+                    if (!World_GetBlockAt(&pDat->world, x, y, z - 1) || World_GetBlockAt(&pDat->world, x, y, z - 1)->pTexture == NULL)
+                        visibleFaces |= (1 << 5); // -Z
+
+                    if (visibleFaces == 0)
+                        continue; // Fully hidden by adjacent blocks
+
+                    
+                    // Create model matrix
                     Matrix4x4 S = ScalingMatrix(0.5f, 0.5f, 0.5f);
-                    Matrix4x4 T = TranslationMatrix((float)x, (float)y, (float)z);
-
-                    // Final model matrix = T * S (scale first, then move)
+                    Matrix4x4 T = TranslationMatrix((float)x + 0.5f, (float)y + 0.5f, (float)z + 0.5f);
                     Matrix4x4 model = MatrixMultiply(T, S);
 
-                    DrawTriangles(
+                    // Frustum culling: transform center of block to clip space
+                    Vector4 center = { x + 0.5f, y + 0.5f, z + 0.5f, 1.0f };
+                    Vector4 clip = MultiplyMatrixVector(pDat->projection, MultiplyMatrixVector(view, center));
+                    if (fabsf(clip.w) < 1e-1f)
+                        continue;
+
+                    float invW = 1.0f / clip.w;
+                    float cx = clip.x * invW;
+                    float cy = clip.y * invW;
+                    float cz = clip.z * invW;
+
+                    // // Optional: extra margin (±1.1) to avoid edge clipping
+                    // if (cx < -1.1f || cx > 1.1f || cy < -1.1f || cy > 1.1f || cz < -1.1f || cz > 1.1f)
+                    //     continue;
+
+                    // Draw block
+                    DrawCube(
                         pDat,
-                        model,
+                        T,
                         view,
                         pDat->projection,
-                        block->pTexture
+                        block->pTexture,
+                        visibleFaces
                     );
                 }
+            }
+        }
+
+        {
+            Vector3 hitBlock, normal;
+            Block* block = NULL;
+            if (RaycastBlock(&pDat->world, pDat->cameraPos, pDat->forward, 10.0f, &hitBlock, &normal, &block)) {
+
+                float x = hitBlock.x;
+                float y = hitBlock.y;
+                float z = hitBlock.z;
+
+                int visibleFaces = 0;
+                if (!World_GetBlockAt(&pDat->world, x + 1, y, z) || World_GetBlockAt(&pDat->world, x + 1, y, z)->pTexture == NULL)
+                    visibleFaces |= (1 << 0); // +X
+                if (!World_GetBlockAt(&pDat->world, x - 1, y, z) || World_GetBlockAt(&pDat->world, x - 1, y, z)->pTexture == NULL)
+                    visibleFaces |= (1 << 1); // -X
+                if (!World_GetBlockAt(&pDat->world, x, y + 1, z) || World_GetBlockAt(&pDat->world, x, y + 1, z)->pTexture == NULL)
+                    visibleFaces |= (1 << 2); // +Y
+                if (!World_GetBlockAt(&pDat->world, x, y - 1, z) || World_GetBlockAt(&pDat->world, x, y - 1, z)->pTexture == NULL)
+                    visibleFaces |= (1 << 3); // -Y
+                if (!World_GetBlockAt(&pDat->world, x, y, z + 1) || World_GetBlockAt(&pDat->world, x, y, z + 1)->pTexture == NULL)
+                    visibleFaces |= (1 << 4); // +Z
+                if (!World_GetBlockAt(&pDat->world, x, y, z - 1) || World_GetBlockAt(&pDat->world, x, y, z - 1)->pTexture == NULL)
+                    visibleFaces |= (1 << 5); // -Z
+
+                if (visibleFaces != 0)
+                {
+                    // Build model matrix (scale slightly larger to avoid Z-fighting)
+                    Matrix4x4 S = ScalingMatrix(0.51f, 0.51f, 0.51f);
+                    Matrix4x4 T = TranslationMatrix((float)x + 0.5f, (float)y + 0.5f, (float)z + 0.5f);
+                    Matrix4x4 model = MatrixMultiply(T, S);
+
+                    // Draw wireframe outline (you must implement this)
+                    DrawCubeWireframe(pDat, model, view, pDat->projection, 0x000000, visibleFaces); // white outline
+                }
+                
             }
         }
 
@@ -571,19 +867,23 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             float yaw = pDat->yaw;
             float pitch = pDat->pitch;
 
-            const wchar_t* format = L"x: %.2f, y: %.2f, z: %.2f\r\nyaw: %.2f, pitch: %.2f";
-            int len = _scwprintf(format, x, y, z, yaw, pitch);
+            const wchar_t* format = L"x: %.2f, y: %.2f, z: %.2f\r\nyaw: %.2f, pitch: %.2f\r\nfov: %.2f";
+            int len = _scwprintf(format, x, y, z, yaw, pitch, pDat->fov);
             if (len <= 0) return; // Handle formatting error
 
             wchar_t* buffer = (wchar_t*)malloc((len + 1) * sizeof(wchar_t));
 
-            swprintf_s(buffer, len + 1, format, x, y, z, yaw, pitch);
+            swprintf_s(buffer, len + 1, format, x, y, z, yaw, pitch, pDat->fov);
 
             DrawText(pDat->hdcMem, buffer, len, &rcClient, 0); // len is char count, not bytes
+
+           
 
             // 6. Free the buffer
             free(buffer);
         }
+
+        DrawCrosshair(pDat->hdcMem, &rcClient);
 
         BitBlt(hdc, 0, 0, pDat->width, pDat->height, pDat->hdcMem, 0, 0, SRCCOPY);
 
@@ -593,6 +893,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
     case WM_DESTROY:
         
+        SaveSettings(pDat);
         CleanupBackbuffer(pDat);
 
         if (pDat)
@@ -988,6 +1289,50 @@ void ClearZBuffer(WindowData* pDat) {
     }
 }
 
+void DrawLine3D_ZBuffer(WindowData* pDat, Matrix4x4 view, Matrix4x4 proj, Vector3 a, Vector3 b, COLORREF color)
+{
+    Matrix4x4 mvp = MatrixMultiply(proj, view);
+
+    // Transform start and end points to clip space
+    Vector4 a_clip = TransformVertex4(a, mvp);
+    Vector4 b_clip = TransformVertex4(b, mvp);
+
+    if (fabsf(a_clip.w) < 1e-6f || fabsf(b_clip.w) < 1e-6f) return;
+
+    // Perspective divide (clip → NDC)
+    Vector3 a_ndc = { a_clip.x / a_clip.w, a_clip.y / a_clip.w, a_clip.z / a_clip.w };
+    Vector3 b_ndc = { b_clip.x / b_clip.w, b_clip.y / b_clip.w, b_clip.z / b_clip.w };
+
+    // Convert NDC to screen coordinates
+    int x0 = (int)((a_ndc.x * 0.5f + 0.5f) * pDat->width);
+    int y0 = (int)((1.0f - (a_ndc.y * 0.5f + 0.5f)) * pDat->height);
+    float z0 = a_ndc.z;
+
+    int x1 = (int)((b_ndc.x * 0.5f + 0.5f) * pDat->width);
+    int y1 = (int)((1.0f - (b_ndc.y * 0.5f + 0.5f)) * pDat->height);
+    float z1 = b_ndc.z;
+
+    int dx = abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
+    int dy = -abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
+    int err = dx + dy;
+
+    int steps = max(abs(x1 - x0), abs(y1 - y0));
+    float dz = (steps > 0) ? (z1 - z0) / steps : 0;
+
+    int x = x0, y = y0;
+    float z = z0;
+
+    while (true) {
+        DrawPixel(pDat, x, y, z, color);
+
+        if (x == x1 && y == y1) break;
+
+        int e2 = 2 * err;
+        if (e2 >= dy) { err += dy; x += sx; z += dz * sx; }
+        if (e2 <= dx) { err += dx; y += sy; z += dz * sy; }
+    }
+}
+
 void DrawLine(WindowData* pDat, int x0, int y0, int x1, int y1, BYTE r, BYTE g, BYTE b) {
     int dx = abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
     int dy = -abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
@@ -1138,11 +1483,27 @@ void RasterizeTriangleTextured(
                     int rowBytes = ((texWidth * 3 + 3) & ~3);
                     BYTE* texel = &texture[texY * rowBytes + texX * 3];
 
+                    
+                    float scaledIntensity = 128.0f + (intesity * 127.0f);
+
+                    
                     unsigned char* dst = (unsigned char*)pDat->pPixels + idx * 4;
-                    dst[0] = (BYTE)fminf(255.0f, texel[0] * intesity); // B
-                    dst[1] = (BYTE)fminf(255.0f, texel[1] * intesity); // G
-                    dst[2] = (BYTE)fminf(255.0f, texel[2] * intesity); // R
-                    dst[3] = 255;      // A
+                    
+                    /*
+                    dst[0] = (BYTE)fminf(255.0f, texel[0] * (scaledIntensity / 255.0f)); // B
+                    dst[1] = (BYTE)fminf(255.0f, texel[1] * (scaledIntensity / 255.0f)); // G
+                    dst[2] = (BYTE)fminf(255.0f, texel[2] * (scaledIntensity / 255.0f)); // R
+                    dst[3] = 255; // A
+                    */
+
+                    float scale = scaledIntensity / 255.0f;
+                    BYTE r = texel[2] * scale;
+                    BYTE g = texel[1] * scale;
+                    BYTE b = texel[0] * scale;
+                    dst[2] = r > 255 ? 255 : r;
+                    dst[1] = g > 255 ? 255 : g;
+                    dst[0] = b > 255 ? 255 : b;
+                    dst[3] = 255;
                 }
             }
 
@@ -1156,6 +1517,132 @@ void RasterizeTriangleTextured(
         edgeAB_row += Bab;
         edgeBC_row += Bbc;
         edgeCA_row += Bca;
+    }
+}
+
+void DrawCube(WindowData* pDat,
+    Matrix4x4   model,          // model-to-world transform
+    Matrix4x4   view,           // world-to-view tranform
+    Matrix4x4   projection,     // view-to-clip (perspective)
+    BYTE* texture,
+    int visibleFaces)
+{
+    Matrix4x4 modelView = MatrixMultiply(view, model);
+    Matrix4x4 mvp = MatrixMultiply(projection, modelView);
+
+    Vector4 camWorld4 = { pDat->cameraPos.x, pDat->cameraPos.y, pDat->cameraPos.z, 1.0f };
+    Vector4 camView4 = MultiplyMatrixVector(view, camWorld4);
+    Vector3 camView = { camView4.x / camView4.w,
+                          camView4.y / camView4.w,
+                          camView4.z / camView4.w };
+
+    Vector4 lightView4 = MultiplyMatrixVector(view, (Vector4) { pDat->light.x, pDat->light.y, pDat->light.z, 0.0f });
+    Vector3 lightDir = Normalize((Vector3) { lightView4.x, lightView4.y, lightView4.z });
+
+    static const Vector3 cubeVerts[] = {
+        {+0.5f, -0.5f, -0.5f}, {+0.5f, +0.5f, -0.5f}, {+0.5f, +0.5f, +0.5f}, {+0.5f, -0.5f, +0.5f}, // +X
+        {-0.5f, -0.5f, +0.5f}, {-0.5f, +0.5f, +0.5f}, {-0.5f, +0.5f, -0.5f}, {-0.5f, -0.5f, -0.5f}, // -X
+        {-0.5f, +0.5f, -0.5f}, {-0.5f, +0.5f, +0.5f}, {+0.5f, +0.5f, +0.5f}, {+0.5f, +0.5f, -0.5f}, // +Y
+        {-0.5f, -0.5f, +0.5f}, {-0.5f, -0.5f, -0.5f}, {+0.5f, -0.5f, -0.5f}, {+0.5f, -0.5f, +0.5f}, // -Y
+        {+0.5f, -0.5f, +0.5f}, {+0.5f, +0.5f, +0.5f}, {-0.5f, +0.5f, +0.5f}, {-0.5f, -0.5f, +0.5f}, // +Z
+        {-0.5f, -0.5f, -0.5f}, {-0.5f, +0.5f, -0.5f}, {+0.5f, +0.5f, -0.5f}, {+0.5f, -0.5f, -0.5f}, // -Z
+    };
+
+    static const Vector2 cubeUVs[] = {
+        {1, 1}, {1, 0}, {0, 0}, {0, 1},
+        {1, 1}, {1, 0}, {0, 0}, {0, 1},
+        {0, 1}, {0, 0}, {1, 0}, {1, 1},
+        {0, 1}, {0, 0}, {1, 0}, {1, 1},
+        {0, 1}, {0, 0}, {1, 0}, {1, 1},
+        {0, 1}, {0, 0}, {1, 0}, {1, 1},
+    };
+
+    static const int faceIndices[6][6] = {
+        {0, 1, 2, 0, 2, 3},       // +X
+        {4, 5, 6, 4, 6, 7},       // -X
+        {8, 9,10, 8,10,11},       // +Y
+        {12,13,14,12,14,15},     // -Y
+        {16,17,18,16,18,19},     // +Z
+        {20,21,22,20,22,23},     // -Z
+    };
+
+    for (int face = 0; face < 6; ++face)
+    {
+        if ((visibleFaces & (1 << face)) == 0) continue;
+
+        for (int i = 0; i < 6; i += 3)
+        {
+            VertexOut vs[3];
+            bool skip = false;
+
+            for (int j = 0; j < 3; ++j)
+            {
+                int idx = faceIndices[face][i + j];
+                Vector3 v = cubeVerts[idx];
+                Vector2 uv = cubeUVs[idx];
+
+                Vector4 clip = TransformVertex4(v, mvp);
+                if (fabsf(clip.w) < 1e-1f) { skip = true; break; }
+                vs[j].clipPos = clip;
+                vs[j].invW = 1.0f / clip.w;
+                vs[j].uv = uv;
+
+                Vector4 view4 = TransformVertex4(v, modelView);
+                vs[j].worldPos = (Vector3){ view4.x, view4.y, view4.z };
+            }
+            if (skip) continue;
+
+            Vector3 ptsVS[3] = { vs[0].worldPos, vs[1].worldPos, vs[2].worldPos };
+            if (!IsTriangleVisible(ptsVS, camView)) continue;
+
+            VertexOut* tris;
+            int triCount;
+            static VertexOut temp[10];
+            if (pDat->enableClipping) {
+                triCount = ClipTriangleAgainstFrustum(vs, temp);
+                if (triCount == 0) continue;
+                tris = temp;
+            }
+            else {
+                tris = vs;
+                triCount = 3;
+            }
+
+            for (int t = 0; t < triCount; t += 3)
+            {
+                VertexOut* tri = &tris[t];
+                Vector3 normal = ComputeNormal(tri[0].worldPos, tri[1].worldPos, tri[2].worldPos);
+                float intensity = DotProduct(normal, lightDir);
+                if (intensity < 0.1f) intensity = 0.1f;
+
+                Vector3 screenPts[3];
+                float invWs[3];
+                Vector2 triUVs[3];
+
+                for (int j = 0; j < 3; ++j)
+                {
+                    Vector4 c = tri[j].clipPos;
+                    float invW = tri[j].invW;
+                    Vector3 ndc = { c.x * invW, c.y * invW, c.z * invW };
+                    screenPts[j].x = (ndc.x * 0.5f + 0.5f) * pDat->width;
+                    screenPts[j].y = (1.0f - (ndc.y * 0.5f + 0.5f)) * pDat->height;
+                    screenPts[j].z = ndc.z;
+                    invWs[j] = invW;
+                    triUVs[j] = tri[j].uv;
+                }
+
+                RasterizeTriangleTextured(
+                    pDat,
+                    screenPts,
+                    invWs,
+                    triUVs,
+                    texture,
+                    16,
+                    16,
+                    intensity
+                );
+            }
+        }
     }
 }
 
@@ -1173,8 +1660,8 @@ void DrawTriangles(WindowData* pDat,
     Vector4 camWorld4 = { pDat->cameraPos.x, pDat->cameraPos.y, pDat->cameraPos.z, 1.0f };
     Vector4 camView4 = MultiplyMatrixVector(view, camWorld4);
     Vector3 camView = { camView4.x / camView4.w,
-                          camView4.y / camView4.w,
-                          camView4.z / camView4.w };
+                        camView4.y / camView4.w,
+                        camView4.z / camView4.w };
 
     // 3) Transform world-space light into VIEW SPACE (w=0 for direction)
     Vector4 lightView4 = MultiplyMatrixVector(view, (Vector4) { pDat->light.x, pDat->light.y, pDat->light.z, 0.0f });
@@ -1194,13 +1681,25 @@ void DrawTriangles(WindowData* pDat,
 
             // Clip-space transform
             Vector4 clip = TransformVertex4(v, mvp);
-            // if (fabsf(clip.w) < 1e-4f) { skipTriangle = true; break; }
+            if (fabsf(clip.w) < 0.1f || fabsf(clip.w) > 20.f) {
+                skipTriangle = true;
+                break;
+            }
             vs[j].clipPos = clip;
             vs[j].invW = 1.0f / clip.w;
             vs[j].uv = uv;
 
+            // if (fabsf(vs[j].invW) > 1000)
+            // {
+            //     DebugBreak();
+            // }
+
             // View-space position for culling/shading
             Vector4 view4 = TransformVertex4(v, modelView);
+            if (fabsf(view4.w) < 1e-6f) {
+                skipTriangle = true;
+                break;
+            }
             vs[j].worldPos = (Vector3){ view4.x, view4.y, view4.z };
         }
         if (skipTriangle) continue;
@@ -1236,9 +1735,9 @@ void DrawTriangles(WindowData* pDat,
             if (intensity < 0.1f) intensity = 0.1f;
 
             // Perspective divide and viewport transform
-            Vector3  screenPts[3];
-            float    invWs[3];
-            Vector2  triUVs[3];
+            Vector3  screenPts[3] = { 0 };
+            float    invWs[3] = { 0 };
+            Vector2  triUVs[3] = { 0 };
             for (int j = 0; j < 3; ++j)
             {
                 Vector4 c = tri[j].clipPos;
@@ -1248,9 +1747,12 @@ void DrawTriangles(WindowData* pDat,
                 Vector3 ndc = { c.x * invW, c.y * invW, c.z * invW };
                 if (!isfinite(ndc.x) || !isfinite(ndc.y) || !isfinite(ndc.z))
                     continue;
-                ndc.x = fmaxf(-1.0f, fminf(1.0f, ndc.x));
-                ndc.y = fmaxf(-1.0f, fminf(1.0f, ndc.y));
-                ndc.z = fmaxf(-1.0f, fminf(1.0f, ndc.z));
+                // ndc.x = fmaxf(-1.0f, fminf(1.0f, ndc.x));
+                // ndc.y = fmaxf(-1.0f, fminf(1.0f, ndc.y));
+                // ndc.z = fmaxf(-1.0f, fminf(1.0f, ndc.z));
+
+                // if (ndc.x > 1.0f || ndc.x < -1.0f || ndc.y > 1.0f || ndc.y < -1.0f )
+                //     return;
 
                 // Map to screen
                 screenPts[j].x = (ndc.x * 0.5f + 0.5f) * pDat->width;
@@ -1258,6 +1760,12 @@ void DrawTriangles(WindowData* pDat,
                 screenPts[j].z = ndc.z;
                 invWs[j] = invW;
                 triUVs[j] = tri[j].uv;
+            }
+
+
+            if (fabsf(invWs[0]) > 1000.0f) {
+                printf("Suspicious vertex: screen=(%.1f, %.1f), invW=%.1f\n",
+                    screenPts[0].x, screenPts[0].y, invWs[0]);
             }
 
             // e) Rasterize the triangle with texture and lighting
@@ -1542,7 +2050,7 @@ void DrawTriangles(WindowData* pDat,
 void UpdatePhysics(WindowData* pDat, float deltaTime)
 {
     const float gravity = -9.8f;
-    const float groundY = 2.5f;
+    const float groundY = 3.5f;
 
     if (!pDat->isOnGround) {
         pDat->verticalVelocity += gravity * deltaTime;
@@ -1556,9 +2064,83 @@ void UpdatePhysics(WindowData* pDat, float deltaTime)
     }
 }
 
+bool RaycastBlock(
+    World* world,
+    Vector3 origin,
+    Vector3 direction,
+    float maxDistance,
+    Vector3* hitPos,
+    Vector3* hitNormal,
+    Block** outBlock)
+{
+    direction = Normalize(direction);
+
+    int x = (int)floorf(origin.x);
+    int y = (int)floorf(origin.y);
+    int z = (int)floorf(origin.z);
+
+    int stepX = direction.x > 0 ? 1 : -1;
+    int stepY = direction.y > 0 ? 1 : -1;
+    int stepZ = direction.z > 0 ? 1 : -1;
+
+    float txDelta = fabsf(1.0f / direction.x);
+    float tyDelta = fabsf(1.0f / direction.y);
+    float tzDelta = fabsf(1.0f / direction.z);
+
+    float tMaxX = txDelta * ((stepX > 0 ? (1.0f - fmodf(origin.x, 1.0f)) : fmodf(origin.x, 1.0f)));
+    float tMaxY = tyDelta * ((stepY > 0 ? (1.0f - fmodf(origin.y, 1.0f)) : fmodf(origin.y, 1.0f)));
+    float tMaxZ = tzDelta * ((stepZ > 0 ? (1.0f - fmodf(origin.z, 1.0f)) : fmodf(origin.z, 1.0f)));
+
+    float t = 0.0f;
+
+    while (t <= maxDistance) {
+        Block* block = World_GetBlockAt(world, x, y, z);
+        if (block && block->pTexture) {
+            if (hitPos) *hitPos = (Vector3){ (float)x, (float)y, (float)z };
+            if (outBlock) *outBlock = block;
+            return true;
+        }
+
+        // Determine which voxel boundary is next
+        if (tMaxX < tMaxY && tMaxX < tMaxZ) {
+            x += stepX;
+            t = tMaxX;
+            tMaxX += txDelta;
+            if (hitNormal) *hitNormal = (Vector3){ -stepX, 0, 0 };
+        }
+        else if (tMaxY < tMaxZ) {
+            y += stepY;
+            t = tMaxY;
+            tMaxY += tyDelta;
+            if (hitNormal) *hitNormal = (Vector3){ 0, -stepY, 0 };
+        }
+        else {
+            z += stepZ;
+            t = tMaxZ;
+            tMaxZ += tzDelta;
+            if (hitNormal) *hitNormal = (Vector3){ 0, 0, -stepZ };
+        }
+    }
+
+    return false;
+}
+
 void InitWorld(World* world)
 {
     world->chunk = (Block*)calloc(1, sizeof(Block) * (WORLD_WIDTH * WORLD_HEIGHT * WORLD_DEPTH));
+}
+
+Block* World_GetBlockAt(World* world, int x, int y, int z)
+{
+    if (x < 0 || x >= WORLD_WIDTH ||
+        y < 0 || y >= WORLD_HEIGHT ||
+        z < 0 || z >= WORLD_DEPTH)
+    {
+        return NULL; // Out of bounds
+    }
+
+    int index = x + z * WORLD_WIDTH + y * WORLD_WIDTH * WORLD_DEPTH;
+    return &world->chunk[index];
 }
 
 void World_PlaceBlockAt(World* world, int x, int y, int z, Block block)

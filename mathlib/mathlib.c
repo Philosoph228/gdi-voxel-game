@@ -48,15 +48,16 @@ Vector4 MultiplyMatrixVector(Matrix4x4 m, Vector4 v) {
 
 Matrix4x4 PerspectiveMatrix(float fovRadians, float aspect, float nearPlane, float farPlane) {
     float f = 1.0f / tanf(fovRadians / 2.0f);
-    float nf = 1.0f / (nearPlane - farPlane);
+    float range = nearPlane - farPlane;
 
     Matrix4x4 mat = { 0 };
 
     mat.m[0][0] = f / aspect;
     mat.m[1][1] = f;
-    mat.m[2][2] = (farPlane + nearPlane) * nf;
+    mat.m[2][2] = (farPlane + nearPlane) / range;
     mat.m[2][3] = -1.0f;
-    mat.m[3][2] = (2.0f * farPlane * nearPlane) * nf;
+    mat.m[3][2] = (2.0f * farPlane * nearPlane) / range;
+    mat.m[3][3] = 0.0f;
 
     return mat;
 }
