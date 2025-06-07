@@ -53,6 +53,7 @@ typedef struct _WindowData {
     Object object;
     Vector3 cameraPos;
     Vector3 forward;
+    Vector3 flatForward;
     Vector3 right;
     BOOL bMouseCaptured;
     POINT lastMousePos;
@@ -61,6 +62,8 @@ typedef struct _WindowData {
     Matrix4x4 projection;
     World world;
     Vector4 light;
+    bool enableClipping;
+    bool enableWireframe;
 
     float cameraFootY;       // Camera's foot position
     float verticalVelocity;  // Y-axis velocity (for jump/gravity)
@@ -393,19 +396,37 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         };
         pDat->right = Normalize((Vector3) {
             sinf(pDat->yaw - 3.14159265f / 2.0f),
-                0.0f,
-                cosf(pDat->yaw - 3.14159265f / 2.0f)
+            0.0f,
+            cosf(pDat->yaw - 3.14159265f / 2.0f)
         });
+
+        bool bFlying = true;
 
         switch (wParam) {
 
         case 'W':  // Move forward on XZ plane
-            pDat->cameraPos.x += pDat->forward.x * moveStep;
-            pDat->cameraPos.z += pDat->forward.z * moveStep;
+            if (bFlying)
+            {
+                pDat->cameraPos.x += pDat->forward.x * moveStep;
+                pDat->cameraPos.y += pDat->forward.y * moveStep;
+                pDat->cameraPos.z += pDat->forward.z * moveStep;
+            }
+            else {
+                pDat->cameraPos.x += pDat->forward.x * moveStep;
+                pDat->cameraPos.z += pDat->forward.z * moveStep;
+            }
             break;
         case 'S':  // Move backward on XZ plane
-            pDat->cameraPos.x -= pDat->forward.x * moveStep;
-            pDat->cameraPos.z -= pDat->forward.z * moveStep;
+            if (bFlying)
+            {
+                pDat->cameraPos.x -= pDat->forward.x * moveStep;
+                pDat->cameraPos.y -= pDat->forward.y * moveStep;
+                pDat->cameraPos.z -= pDat->forward.z * moveStep;
+            }
+            else {
+                pDat->cameraPos.x -= pDat->forward.x * moveStep;
+                pDat->cameraPos.z -= pDat->forward.z * moveStep;
+            }
             break;
         case 'A':  // Strafe left
             pDat->cameraPos.x -= pDat->right.x * moveStep;
@@ -415,39 +436,29 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             pDat->cameraPos.x += pDat->right.x * moveStep;
             pDat->cameraPos.z += pDat->right.z * moveStep;
             break;
-
-            /*
-        case 'W':  // move forward (along full forward direction, including Y)
-            pDat->cameraPos.x += pDat->forward.x * moveStep;
-            pDat->cameraPos.y += pDat->forward.y * moveStep;
-            pDat->cameraPos.z += pDat->forward.z * moveStep;
+        case 'C':   // Toggle clipping
+            pDat->enableClipping = !pDat->enableClipping;
             break;
-        case 'S':  // move backward
-            pDat->cameraPos.x -= pDat->forward.x * moveStep;
-            pDat->cameraPos.y -= pDat->forward.y * moveStep;
-            pDat->cameraPos.z -= pDat->forward.z * moveStep;
+        case 'V':   // Toggle wireframe
+            pDat->enableWireframe = !pDat->enableWireframe;
             break;
-        case 'A':  // strafe left
-            pDat->cameraPos.x -= pDat->right.x * moveStep;
-            pDat->cameraPos.z -= pDat->right.z * moveStep;
-            break;
-        case 'D':  // strafe right
-            pDat->cameraPos.x += pDat->right.x * moveStep;
-            pDat->cameraPos.z += pDat->right.z * moveStep;
-            break;
-
-            */
         case VK_SHIFT:  // move down (world‐space Y)
-            pDat->cameraPos.y -= moveStep;
+            if (bFlying)
+            {
+                pDat->cameraPos.y -= moveStep;
+            }
             break;
         case VK_SPACE:  // move up (world‐space Y)
-            if (pDat->isOnGround) {
-                pDat->verticalVelocity = 5.0f;
-                pDat->isOnGround = FALSE;
+            if (bFlying)
+            {
+                pDat->cameraPos.y += moveStep;
             }
-
-            /* Fly */
-            // pDat->cameraPos.y += moveStep;
+            else {
+                if (pDat->isOnGround) {
+                    pDat->verticalVelocity = 5.0f;
+                    pDat->isOnGround = FALSE;
+                }
+            }
             break;
         }
 
@@ -496,10 +507,17 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         };
 
         // Compute right vector perpendicular to forward on horizontal plane
-        pDat->right = (Vector3){
-            sinf(pDat->yaw - 3.14159265f / 2.0f),
+        pDat->flatForward = (Vector3){
+            sinf(pDat->yaw),
             0.0f,
-            cosf(pDat->yaw - 3.14159265f / 2.0f)
+            cosf(pDat->yaw)
+        };
+
+        // Right vector: perpendicular to flatForward in XZ
+        pDat->right = (Vector3){
+            cosf(pDat->yaw),
+            0.0f,
+           -sinf(pDat->yaw)
         };
 
         Vector3 target = {
@@ -970,6 +988,28 @@ void ClearZBuffer(WindowData* pDat) {
     }
 }
 
+void DrawLine(WindowData* pDat, int x0, int y0, int x1, int y1, BYTE r, BYTE g, BYTE b) {
+    int dx = abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
+    int dy = -abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
+    int err = dx + dy;
+
+    while (true) {
+        if (x0 >= 0 && x0 < (int)pDat->width && y0 >= 0 && y0 < (int)pDat->height) {
+            int idx = y0 * pDat->width + x0;
+            BYTE* pixel = (BYTE*)pDat->pPixels + idx * 4;
+            pixel[0] = b;  // Blue
+            pixel[1] = g;  // Green
+            pixel[2] = r;  // Red
+            pixel[3] = 255; // Alpha
+        }
+
+        if (x0 == x1 && y0 == y1) break;
+        int e2 = 2 * err;
+        if (e2 >= dy) { err += dy; x0 += sx; }
+        if (e2 <= dx) { err += dx; y0 += sy; }
+    }
+}
+
 // Отрисовка пикселя с учетом Z-буфера
 void DrawPixel(WindowData* pDat, int x, int y, float z, COLORREF color) {
     if (x < 0 || x >= pDat->width || y < 0 || y >= pDat->height)
@@ -1022,7 +1062,7 @@ void RasterizeTriangleTextured(
 
     // Compute denominator (double area of the triangle)
     float denom = Aca * b.x + Bca * b.y + Cca;
-    if (fabsf(denom) < 1e-6f)
+    if (fabsf(denom) < 1e-1f)
         return; // Degenerate triangle
 
     float invDenom = 1.0f / denom;
@@ -1119,6 +1159,136 @@ void RasterizeTriangleTextured(
     }
 }
 
+void DrawTriangles(WindowData* pDat,
+    Matrix4x4   model,        // model-to-world transform
+    Matrix4x4   view,         // world-to-view transform
+    Matrix4x4   projection,   // view-to-clip (perspective)
+    BYTE* texture)
+{
+    // 1) Build modelView and modelViewProjection (MVP)
+    Matrix4x4 modelView = MatrixMultiply(view, model);
+    Matrix4x4 mvp = MatrixMultiply(projection, modelView);
+
+    // 2) Compute camera position in VIEW SPACE for culling
+    Vector4 camWorld4 = { pDat->cameraPos.x, pDat->cameraPos.y, pDat->cameraPos.z, 1.0f };
+    Vector4 camView4 = MultiplyMatrixVector(view, camWorld4);
+    Vector3 camView = { camView4.x / camView4.w,
+                          camView4.y / camView4.w,
+                          camView4.z / camView4.w };
+
+    // 3) Transform world-space light into VIEW SPACE (w=0 for direction)
+    Vector4 lightView4 = MultiplyMatrixVector(view, (Vector4) { pDat->light.x, pDat->light.y, pDat->light.z, 0.0f });
+    Vector3 lightDir = Normalize((Vector3) { lightView4.x, lightView4.y, lightView4.z });
+
+    // 4) Iterate triangles
+    for (int i = 0; i < (int)pDat->object.indexBufferCount; i += 3)
+    {
+        // a) Vertex shader stage: transform to clip space & view space
+        VertexOut vs[3];
+        bool skipTriangle = false;
+        for (int j = 0; j < 3; ++j)
+        {
+            int     idx = pDat->object.indexBuffer[i + j];
+            Vector3 v = pDat->object.vertexBuffer[idx];
+            Vector2 uv = pDat->object.uvBuffer[idx];
+
+            // Clip-space transform
+            Vector4 clip = TransformVertex4(v, mvp);
+            // if (fabsf(clip.w) < 1e-4f) { skipTriangle = true; break; }
+            vs[j].clipPos = clip;
+            vs[j].invW = 1.0f / clip.w;
+            vs[j].uv = uv;
+
+            // View-space position for culling/shading
+            Vector4 view4 = TransformVertex4(v, modelView);
+            vs[j].worldPos = (Vector3){ view4.x, view4.y, view4.z };
+        }
+        if (skipTriangle) continue;
+
+        // b) Backface culling in view space
+        Vector3 ptsVS[3] = { vs[0].worldPos, vs[1].worldPos, vs[2].worldPos };
+        if (!IsTriangleVisible(ptsVS, camView)) continue;
+
+        // c) Clipping: either clip or skip clipping based on flag
+        VertexOut* tris;
+        int triCount;
+        static VertexOut temp[10];
+        if (pDat->enableClipping) {
+            // Clip triangle against 6 frustum planes
+            triCount = ClipTriangleAgainstFrustum(vs, temp);
+            if (triCount == 0) continue; // fully culled
+            tris = temp;
+        }
+        else {
+            // No clipping: draw original triangle only
+            tris = vs;
+            triCount = 3;
+        }
+
+        // d) For each output triangle (after clipping)
+        for (int t = 0; t < triCount; t += 3)
+        {
+            VertexOut* tri = &tris[t];
+
+            // Compute face normal and intensity for flat shading
+            Vector3 normal = ComputeNormal(tri[0].worldPos, tri[1].worldPos, tri[2].worldPos);
+            float intensity = DotProduct(normal, lightDir);
+            if (intensity < 0.1f) intensity = 0.1f;
+
+            // Perspective divide and viewport transform
+            Vector3  screenPts[3];
+            float    invWs[3];
+            Vector2  triUVs[3];
+            for (int j = 0; j < 3; ++j)
+            {
+                Vector4 c = tri[j].clipPos;
+                float invW = tri[j].invW;
+
+                // NDC coordinates
+                Vector3 ndc = { c.x * invW, c.y * invW, c.z * invW };
+                if (!isfinite(ndc.x) || !isfinite(ndc.y) || !isfinite(ndc.z))
+                    continue;
+                ndc.x = fmaxf(-1.0f, fminf(1.0f, ndc.x));
+                ndc.y = fmaxf(-1.0f, fminf(1.0f, ndc.y));
+                ndc.z = fmaxf(-1.0f, fminf(1.0f, ndc.z));
+
+                // Map to screen
+                screenPts[j].x = (ndc.x * 0.5f + 0.5f) * pDat->width;
+                screenPts[j].y = (1.0f - (ndc.y * 0.5f + 0.5f)) * pDat->height;
+                screenPts[j].z = ndc.z;
+                invWs[j] = invW;
+                triUVs[j] = tri[j].uv;
+            }
+
+            // e) Rasterize the triangle with texture and lighting
+            if (pDat->enableWireframe) {
+                for (int j = 0; j < 3; ++j) {
+                    int k = (j + 1) % 3;
+                    int x0 = (int)screenPts[j].x;
+                    int y0 = (int)screenPts[j].y;
+                    int x1 = (int)screenPts[k].x;
+                    int y1 = (int)screenPts[k].y;
+                    DrawLine(pDat, x0, y0, x1, y1, 255, 255, 255); // White wireframe
+                }
+            }
+            else {
+                RasterizeTriangleTextured(
+                    pDat,
+                    screenPts,
+                    invWs,
+                    triUVs,
+                    texture,
+                    16,
+                    16,
+                    intensity
+                );
+            }
+        }
+    }
+}
+
+
+/*
 void DrawTriangles(WindowData* pDat,
     Matrix4x4   model,        // model‐to‐world transform
     Matrix4x4   view,         // world‐to‐view transform
@@ -1236,6 +1406,7 @@ void DrawTriangles(WindowData* pDat,
         );
     }
 }
+*/
 
 /*
 void DrawTriangles(WindowData* pDat,
@@ -1484,10 +1655,10 @@ void UpdateSunDirection(WindowData* pDat, float currentTimeSeconds, float cycleS
     float angle = fmodf(currentTimeSeconds * cycleSpeed, 2.0f * 3.14f);
 
     // Build rotation matrix around X axis
-    Matrix4x4 rotX = RotationX(angle);
-    Matrix4x4 rotY = RotationZ(angle);
+    Matrix4x4 rotY = RotationY(angle);
+    Matrix4x4 rotZ = RotationZ(angle);
 
-    Matrix4x4 rot = MatrixMultiply(rotX, rotY);
+    Matrix4x4 rot = MatrixMultiply(rotY, rotZ);
 
     // Rotate base direction
     Vector4 rotatedLight = MultiplyMatrixVector(rot, baseSunDirection);
