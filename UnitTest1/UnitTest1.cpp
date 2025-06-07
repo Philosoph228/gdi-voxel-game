@@ -1,7 +1,7 @@
 #include "pch.h"
 #include "CppUnitTest.h"
 extern "C" {
-	#include "../mathlib/mathlib.h"
+#include "../mathlib/mathlib.h"
 }
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
@@ -20,6 +20,128 @@ namespace UnitTest1
 
         bool VectorEqual(Vector3 a, Vector3 b) {
             return FloatEqual(a.x, b.x) && FloatEqual(a.y, b.y) && FloatEqual(a.z, b.z);
+        }
+
+        bool Vector2Equal(Vector2 a, Vector2 b) {
+            return FloatEqual(a.x, b.x) && FloatEqual(a.y, b.y);
+        }
+
+        TEST_METHOD(IsInsideClipPlane_BasicTests)
+        {
+            Vector4 v1 = { 0.0f, 0.0f, 0.0f, 1.0f };
+
+            Assert::IsTrue(IsInsideClipPlane(&v1, PLANE_LEFT));
+            Assert::IsTrue(IsInsideClipPlane(&v1, PLANE_RIGHT));
+            Assert::IsTrue(IsInsideClipPlane(&v1, PLANE_BOTTOM));
+            Assert::IsTrue(IsInsideClipPlane(&v1, PLANE_TOP));
+            Assert::IsTrue(IsInsideClipPlane(&v1, PLANE_NEAR));
+            Assert::IsTrue(IsInsideClipPlane(&v1, PLANE_FAR));
+
+            Vector4 v2 = { -2.0f, 0.0f, 0.0f, 1.0f };
+            Assert::IsFalse(IsInsideClipPlane(&v2, PLANE_LEFT));
+        }
+
+        TEST_METHOD(IntersectT_LeftPlane)
+        {
+            Vector4 a = { -2.0f, 0.0f, 0.0f, 1.0f }; // outside
+            Vector4 b = { 0.0f, 0.0f, 0.0f, 1.0f };  // inside
+
+            float t = IntersectT(&a, &b, PLANE_LEFT);
+            Assert::IsTrue(t > 0.0f && t < 1.0f);
+        }
+
+        TEST_METHOD(InterpolateVertex_CheckUVs)
+        {
+            VertexOut a = {}, b = {};
+            a.clipPos = { -2, 0, 0, 1 };
+            b.clipPos = { 2, 0, 0, 1 };
+            a.uv = { 0.0f, 0.0f };
+            b.uv = { 1.0f, 1.0f };
+
+            float t = 0.5f;
+            VertexOut mid = InterpolateVertex(&a, &b, t);
+            Assert::IsTrue(Vector2Equal(mid.uv, { 0.5f, 0.5f }));
+        }
+
+        TEST_METHOD(ClipTriangleAgainstFrustum_NoClipping)
+        {
+            VertexOut inTri[3];
+            inTri[0].clipPos = Vector4{ -0.5f, -0.5f, -1.0f, 1.0f }; inTri[0].uv = { 0, 0    }; inTri[0].invW = 1.0f;
+            inTri[1].clipPos = Vector4{ +0.5f, -0.5f, -1.0f, 1.0f }; inTri[1].uv = { 1, 0    }; inTri[1].invW = 1.0f;
+            inTri[2].clipPos = Vector4{  0.0f, +0.5f, -1.0f, 1.0f }; inTri[2].uv = { 0.5f, 1 }; inTri[2].invW = 1.0f;
+
+            VertexOut outTris[10]; // max 10 output vertices
+            int outCount = ClipTriangleAgainstFrustum(inTri, outTris);
+
+            Assert::AreEqual(3, outCount, L"Expected 1 triangle (3 vertices)");
+
+            // Optionally verify that the resulting vertices are approximately equal
+            for (int i = 0; i < 3; ++i)
+            {
+                Assert::IsTrue(fabsf(outTris[i].clipPos.x - inTri[i].clipPos.x) < 1e-5f);
+                Assert::IsTrue(fabsf(outTris[i].clipPos.y - inTri[i].clipPos.y) < 1e-5f);
+                Assert::IsTrue(fabsf(outTris[i].clipPos.z - inTri[i].clipPos.z) < 1e-5f);
+                Assert::IsTrue(fabsf(outTris[i].clipPos.w - inTri[i].clipPos.w) < 1e-5f);
+            }
+        }
+
+        TEST_METHOD(ClipPolygonAgainstPlane_SimpleCut)
+        {
+            VertexOut inVerts[3];
+            inVerts[0].clipPos = Vector4{ -2.0f,  0.0f, 0.0f, 1.0f }; inVerts[0].uv = { 0, 0 }; // outside left
+            inVerts[1].clipPos = Vector4{  0.0f,  1.0f, 0.0f, 1.0f }; inVerts[1].uv = { 0, 1 };
+            inVerts[2].clipPos = Vector4{  0.0f, -1.0f, 0.0f, 1.0f }; inVerts[2].uv = { 1, 0 };
+
+            VertexOut outVerts[10];
+            int outCount;
+
+            ClipPolygonAgainstPlane(inVerts, 3, PLANE_LEFT, outVerts, &outCount);
+            Assert::AreEqual(4, outCount); // Should be a quad
+
+            int clippedCount = 0;
+            for (int i = 0; i < outCount; ++i)
+            {
+                if (FloatEqual(outVerts[i].clipPos.x, -1.0f))
+                    ++clippedCount;
+            }
+
+            Assert::AreEqual(2, clippedCount); // Should have exactly 2 vertices at the left clip boundary
+        }
+
+        TEST_METHOD(ClipTriangleAgainstFrustum_TrivialInside)
+        {
+            VertexOut tri[3];
+            tri[0].clipPos = Vector4{ -0.5f, -0.5f, 0.0f, 1.0f }; tri[0].uv = { 0, 0 }; // outside left
+            tri[1].clipPos = Vector4{  0.5f, -0.5f, 0.0f, 1.0f }; tri[1].uv = { 1, 0 };
+            tri[2].clipPos = Vector4{  0.0f,  0.5f, 0.0f, 1.0f }; tri[2].uv = { 0.5f, 1 };
+
+            VertexOut clipped[10];
+            int count = ClipTriangleAgainstFrustum(tri, clipped);
+            Assert::AreEqual(3, count); // Fully inside
+        }
+
+        TEST_METHOD(ClipTriangleAgainstFrustum_PartiallyOutside)
+        {
+            VertexOut tri[3];
+            tri[0].clipPos = Vector4{ -2.0f,  0.0f, 0.0f, 1.0f }; tri[0].uv = { 0, 0 }; // outside left
+            tri[1].clipPos = Vector4{  0.0f,  1.0f, 0.0f, 1.0f }; tri[1].uv = { 0, 1 };
+            tri[2].clipPos = Vector4{  0.0f, -1.0f, 0.0f, 1.0f }; tri[2].uv = { 1, 0 };
+
+            VertexOut clipped[10];
+            int count = ClipTriangleAgainstFrustum(tri, clipped);
+            Assert::IsTrue(count >= 3); // Clipped polygon remains
+        }
+
+        TEST_METHOD(ClipTriangleAgainstFrustum_CompletelyOutside)
+        {
+            VertexOut tri[3];
+            tri[0].clipPos = Vector4{ -5.0f,  0.0f, 0.0f, 1.0f }; tri[0].uv = { 0, 0 }; // outside left
+            tri[1].clipPos = Vector4{ -6.0f,  1.0f, 0.0f, 1.0f }; tri[1].uv = { 0, 1 };
+            tri[2].clipPos = Vector4{ -7.0f, -1.0f, 0.0f, 1.0f }; tri[2].uv = { 1, 0 };
+
+            VertexOut clipped[10];
+            int count = ClipTriangleAgainstFrustum(tri, clipped);
+            Assert::AreEqual(0, count); // Fully culled
         }
 
         TEST_METHOD(InterpolateUV_CenterTest)

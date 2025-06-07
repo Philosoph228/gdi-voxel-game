@@ -510,10 +510,6 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         Vector3 up = { 0.0f, 1.0f, 0.0f };
         Matrix4x4 view = LookAt(pDat->cameraPos, target, up);
 
-        float spacing = 2.0f;
-        int baseCount = 11;
-        float cubeHeight = 2.0f;
-
         BYTE* textures[] = {
             pDat->dirtTexture,
             pDat->planksTexture,
@@ -534,7 +530,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
                     // Create scale and translation matrices
                     Matrix4x4 S = ScalingMatrix(0.5f, 0.5f, 0.5f);
-                    Matrix4x4 T = TranslationMatrix((float)x, (float)z, (float)y);
+                    Matrix4x4 T = TranslationMatrix((float)x, (float)y, (float)z);
 
                     // Final model matrix = T * S (scale first, then move)
                     Matrix4x4 model = MatrixMultiply(T, S);
@@ -944,107 +940,7 @@ Object LoadOBJ(const char* filename) {
 #if 1
 
 // Frustum Planes (Sutherland-Hodgman style)
-typedef enum {
-    PLANE_LEFT, PLANE_RIGHT,
-    PLANE_BOTTOM, PLANE_TOP,
-    PLANE_NEAR, PLANE_FAR
-} ClipPlane;
 
-bool IsInsideClipPlane(const Vector4* v, ClipPlane plane) {
-    switch (plane) {
-    case PLANE_LEFT:   return v->x >= -v->w;
-    case PLANE_RIGHT:  return v->x <= v->w;
-    case PLANE_BOTTOM: return v->y >= -v->w;
-    case PLANE_TOP:    return v->y <= v->w;
-    case PLANE_NEAR:   return v->z >= -v->w;
-    case PLANE_FAR:    return v->z <= v->w;
-    }
-    return false;
-}
-
-float IntersectT(const Vector4* a, const Vector4* b, ClipPlane plane) {
-    float t = 0.0f;
-    float aVal = 0.0f, bVal = 0.0f;
-
-    switch (plane) {
-    case PLANE_LEFT:   aVal = a->x + a->w; bVal = b->x + b->w; break;
-    case PLANE_RIGHT:  aVal = a->x - a->w; bVal = b->x - b->w; break;
-    case PLANE_BOTTOM: aVal = a->y + a->w; bVal = b->y + b->w; break;
-    case PLANE_TOP:    aVal = a->y - a->w; bVal = b->y - b->w; break;
-    case PLANE_NEAR:   aVal = a->z + a->w; bVal = b->z + b->w; break;
-    case PLANE_FAR:    aVal = a->z - a->w; bVal = b->z - b->w; break;
-    }
-
-    return aVal / (aVal - bVal);
-}
-
-VertexOut InterpolateVertex(const VertexOut* a, const VertexOut* b, float t) {
-    VertexOut out;
-    out.clipPos.x = a->clipPos.x + t * (b->clipPos.x - a->clipPos.x);
-    out.clipPos.y = a->clipPos.y + t * (b->clipPos.y - a->clipPos.y);
-    out.clipPos.z = a->clipPos.z + t * (b->clipPos.z - a->clipPos.z);
-    out.clipPos.w = a->clipPos.w + t * (b->clipPos.w - a->clipPos.w);
-
-    out.uv.x = a->uv.x + t * (b->uv.x - a->uv.x);
-    out.uv.y = a->uv.y + t * (b->uv.y - a->uv.y);
-
-    out.worldPos.x = a->worldPos.x + t * (b->worldPos.x - a->worldPos.x);
-    out.worldPos.y = a->worldPos.y + t * (b->worldPos.y - a->worldPos.y);
-    out.worldPos.z = a->worldPos.z + t * (b->worldPos.z - a->worldPos.z);
-
-    return out;
-}
-
-void ClipPolygonAgainstPlane(VertexOut* inVerts, int inCount, ClipPlane plane, VertexOut* outVerts, int* outCount) {
-    *outCount = 0;
-
-    for (int i = 0; i < inCount; ++i) {
-        VertexOut* curr = &inVerts[i];
-        VertexOut* prev = &inVerts[(i + inCount - 1) % inCount];
-
-        bool currInside = IsInsideClipPlane(&curr->clipPos, plane);
-        bool prevInside = IsInsideClipPlane(&prev->clipPos, plane);
-
-        if (currInside && prevInside) {
-            outVerts[(*outCount)++] = *curr;
-        }
-        else if (!currInside && prevInside) {
-            float t = IntersectT(&prev->clipPos, &curr->clipPos, plane);
-            outVerts[(*outCount)++] = InterpolateVertex(prev, curr, t);
-        }
-        else if (currInside && !prevInside) {
-            float t = IntersectT(&curr->clipPos, &prev->clipPos, plane);
-            outVerts[(*outCount)++] = InterpolateVertex(curr, prev, t);
-            outVerts[(*outCount)++] = *curr;
-        }
-        // else both outside: discard
-    }
-}
-
-int ClipTriangleAgainstFrustum(VertexOut inVerts[3], VertexOut outVerts[10]) {
-    VertexOut buffer1[10];
-    VertexOut buffer2[10];
-    int inCount = 3;
-    memcpy(buffer1, inVerts, sizeof(VertexOut) * 3);
-
-    VertexOut* currIn = buffer1;
-    VertexOut* currOut = buffer2;
-
-    for (int i = 0; i < 6; ++i) {
-        int outCount = 0;
-        ClipPolygonAgainstPlane(currIn, inCount, (ClipPlane)i, currOut, &outCount);
-        if (outCount == 0) return 0;
-
-        // Swap input/output buffers
-        VertexOut* tmp = currIn;
-        currIn = currOut;
-        currOut = tmp;
-        inCount = outCount;
-    }
-
-    memcpy(outVerts, currIn, sizeof(VertexOut) * inCount);
-    return inCount;
-}
 #endif
 
 /******************************************************************************
@@ -1090,124 +986,6 @@ void DrawPixel(WindowData* pDat, int x, int y, float z, COLORREF color) {
         p[3] = 255;  // Альфа всегда 255 (непрозрачный)
     }
 }
-
-#include <xmmintrin.h>
-
-__forceinline Barycentric ComputeBarycentricsSIMD(Vector2 p, Vector2 a, Vector2 b, Vector2 c) {
-    const float epsilon = 1e-6f;
-
-    __m128 px = _mm_set1_ps(p.x - c.x);
-    __m128 py = _mm_set1_ps(p.y - c.y);
-
-    float bx_cy = b.y - c.y;
-    float cx_bx = c.x - b.x;
-    float cx_ay = c.y - a.y;
-    float ax_cx = a.x - c.x;
-
-    float denom = bx_cy * ax_cx + cx_bx * (a.y - c.y);
-
-    if (denom * denom < epsilon * epsilon)
-        return (Barycentric) { -1.0f, -1.0f, -1.0f };
-
-    __m128 denom_vec = _mm_set1_ps(1.0f / denom);
-
-    __m128 l1 = _mm_mul_ps(
-        _mm_add_ps(_mm_mul_ps(_mm_set1_ps(bx_cy), px), _mm_mul_ps(_mm_set1_ps(cx_bx), py)),
-        denom_vec);
-
-    __m128 l2 = _mm_mul_ps(
-        _mm_add_ps(_mm_mul_ps(_mm_set1_ps(cx_ay), px), _mm_mul_ps(_mm_set1_ps(ax_cx), py)),
-        denom_vec);
-
-    __m128 ones = _mm_set1_ps(1.0f);
-    __m128 l3 = _mm_sub_ps(_mm_sub_ps(ones, l1), l2);
-
-    float lambda1 = _mm_cvtss_f32(l1);
-    float lambda2 = _mm_cvtss_f32(l2);
-    float lambda3 = _mm_cvtss_f32(l3);
-
-    return (Barycentric) { lambda1, lambda2, lambda3 };
-}
-
-/*
-void RasterizeTriangleTextured(
-    WindowData* pDat,
-    Vector3 pts[3],      // screen.x,y in pixels; .z = NDC.z [-1..+1]
-    float invWs[3],      // 1/clip.w at each vertex
-    Vector2 uvs[3],      // UV coords [0..1]
-    BYTE* texture,       // raw 24-bit BMP data (BGR, row aligned)
-    int texWidth,
-    int texHeight)
-{
-    // 1) Compute bounding box in integer pixels
-    int minX = (int)fmaxf(0.0f, floorf(fminf(fminf(pts[0].x, pts[1].x), pts[2].x)));
-    int maxX = (int)fminf((float)(pDat->width - 1), ceilf(fmaxf(fmaxf(pts[0].x, pts[1].x), pts[2].x)));
-    int minY = (int)fmaxf(0.0f, floorf(fminf(fminf(pts[0].y, pts[1].y), pts[2].y)));
-    int maxY = (int)fminf((float)(pDat->height - 1), ceilf(fmaxf(fmaxf(pts[0].y, pts[1].y), pts[2].y)));
-
-    Vector2 a = { pts[0].x, pts[0].y };
-    Vector2 b = { pts[1].x, pts[1].y };
-    Vector2 c = { pts[2].x, pts[2].y };
-
-    // Early exit if degenerate triangle (optional)
-    Barycentric dummy = ComputeBarycentricsSIMD(a, b, c, a); // just to compute denom
-    if (fabsf(dummy.lambda1 + dummy.lambda2 + dummy.lambda3 - 1.0f) > 1.01f) {
-        // Could alternatively check denom inside ComputeBarycentrics
-        return;
-    }
-
-    // 3) Loop over every pixel in bounding box
-    for (int y = minY; y <= maxY; ++y) {
-        for (int x = minX; x <= maxX; ++x) {
-            Vector2 p = { (float)x + 0.5f, (float)y + 0.5f }; // sample center of pixel
-
-            // 3.a) Compute barycentric coordinates using your helper
-            Barycentric bary = ComputeBarycentricsSIMD(p, a, b, c);
-
-            // 3.b) Cull pixels outside triangle
-            if (bary.lambda1 < 0.0f || bary.lambda2 < 0.0f || bary.lambda3 < 0.0f) {
-                continue;
-            }
-
-            // 4) Reconstruct NDC.z at pixel
-            float ndcZ = bary.lambda1 * pts[0].z +
-                bary.lambda2 * pts[1].z +
-                bary.lambda3 * pts[2].z;
-
-            int index = y * pDat->width + x;
-
-            // 5) Depth test
-            if (ndcZ >= pDat->zBuffer[index]) {
-                continue;
-            }
-
-            // 6 & 7) Interpolate perspective-correct UV using your helper
-            Vector2 uv = InterpolateUV(uvs, invWs, &bary);
-
-            // 8) Clamp UV [0..1]
-            uv.x = fmaxf(0.0f, fminf(1.0f, uv.x));
-            uv.y = fmaxf(0.0f, fminf(1.0f, uv.y));
-
-            // 9) Convert UV to texel indices
-            int texX = (int)(uv.x * (texWidth - 1));
-            int texY = (int)((1.0f - uv.y) * (texHeight - 1)); // flip v
-
-            // 10) Fetch texel from BMP texture (4-byte aligned rows)
-            int rowBytes = ((texWidth * 3 + 3) & ~3);
-            BYTE* pixel = &texture[texY * rowBytes + texX * 3];
-
-            // 11) Write pixel & update zBuffer
-            pDat->zBuffer[index] = ndcZ;
-
-            unsigned char* dst = (unsigned char*)pDat->pPixels + index * 4;
-            dst[0] = pixel[0];   // B
-            dst[1] = pixel[1];   // G
-            dst[2] = pixel[2];   // R
-            dst[3] = 255;        // A
-        }
-    }
-}
-*/
 
 void RasterizeTriangleTextured(
     WindowData* pDat,
@@ -1458,6 +1236,132 @@ void DrawTriangles(WindowData* pDat,
         );
     }
 }
+
+/*
+void DrawTriangles(WindowData* pDat,
+    Matrix4x4   model,        // model‐to‐world transform
+    Matrix4x4   view,         // world‐to‐view transform
+    Matrix4x4   projection,   // view‐to‐clip (perspective)
+    BYTE* texture)
+{
+    // 1) Build modelView and modelViewProjection (MVP) once, so we don't multiply inside every vertex:
+    Matrix4x4 modelView = MatrixMultiply(view, model);
+    Matrix4x4 mvp = MatrixMultiply(projection, modelView);
+
+    // 2) Compute the camera's position in VIEW SPACE so culling works correctly.
+    //    (Transform pDat->cameraPos [world] by 'view'.)
+    Vector4 camWorld4 = { pDat->cameraPos.x,
+                          pDat->cameraPos.y,
+                          pDat->cameraPos.z,
+                          1.0f };
+    Vector4 camView4 = MultiplyMatrixVector(view, camWorld4);
+    Vector3 camView = {
+        camView4.x / camView4.w,
+        camView4.y / camView4.w,
+        camView4.z / camView4.w
+    };
+
+    // 3) Transform the world‐space light direction into VIEW SPACE (w = 0 for direction)
+    Vector4 lightWorld4 = pDat->light;
+    Vector4 lightView4 = MultiplyMatrixVector(view, lightWorld4);
+    Vector3 lightDir = Normalize((Vector3) {
+        lightView4.x, lightView4.y, lightView4.z
+    });
+
+    // 4) Loop over every triangle in your indexBuffer (3 indices per triangle)
+    for (int i = 0; i < (int)pDat->object.indexBufferCount; i += 3)
+    {
+        VertexOut  vs[3];
+        bool       skipTriangle = false;
+
+        // 4.1) For each of the 3 vertices, compute:
+        //    a) clip‐space = MVP * (v,1)
+        //    b) view‐space  = modelView * (v,1)   (for culling + lighting)
+        for (int j = 0; j < 3; ++j)
+        {
+            int     idx = pDat->object.indexBuffer[i + j];
+            Vector3 v = pDat->object.vertexBuffer[idx];
+            Vector2 uv = pDat->object.uvBuffer[idx];
+
+            // 4.1.a) Clip‐space transform
+            Vector4 clip = TransformVertex4(v, mvp);
+            if (fabsf(clip.w) < 1e-6f) {
+                // If clip.w ≈ 0, we cannot project this vertex ⇒ skip entire triangle
+                skipTriangle = true;
+                break;
+            }
+            vs[j].clipPos = clip;
+            vs[j].invW = 1.0f / clip.w;
+            vs[j].uv = uv;
+
+            // 4.1.b) View‐space position for culling + lighting:
+            Vector4 view4 = TransformVertex4(v, modelView);
+            vs[j].worldPos = (Vector3){
+                view4.x / view4.w,   // (modelView is affine, so w = 1)
+                view4.y / view4.w,
+                view4.z / view4.w
+            };
+        }
+        if (skipTriangle) {
+            continue;
+        }
+
+        // 4.2) BACKFACE CULLING in VIEW SPACE (now uses flipped IsTriangleVisible)
+        VertexOut clipped[10];
+        int clippedCount = ClipTriangleAgainstFrustum(vs, clipped); // You implement this
+        if (clippedCount == 0) continue;
+
+        for (int t = 0; t < clippedCount; t += 3) {
+            VertexOut* tri = &clipped[t];
+
+            Vector3 ptsVS[3] = {
+                tri[0].worldPos,
+                tri[1].worldPos,
+                tri[2].worldPos
+            };
+            if (!IsTriangleVisible(ptsVS, camView)) {
+                continue;
+            }
+
+            // 4.3) FLAT SHADING (optional): compute face normal in VIEW SPACE and dot with lightDir
+            Vector3 normal = ComputeNormal(ptsVS[0], ptsVS[1], ptsVS[2]);
+            float   intensity = DotProduct(normal, lightDir);
+            if (intensity < 0.1f) intensity = 0.1f;
+            // (If you want to modulate texture by 'intensity', pass it to the rasterizer.)
+
+            // 4.4) PERSPECTIVE DIVIDE → NDC → SCREEN
+            Vector3  screenPts[3];
+            float    invWs[3];
+            Vector2  triUVs[3];
+
+            for (int j = 0; j < 3; ++j)
+            {
+                Vector4 c = tri[j].clipPos;
+                float   invW = tri[j].invW;
+                Vector3 ndc = { c.x * invW, c.y * invW, c.z * invW };
+
+                screenPts[j].x = (ndc.x * 0.5f + 0.5f) * pDat->width;
+                screenPts[j].y = (1.0f - (ndc.y * 0.5f + 0.5f)) * pDat->height;
+                screenPts[j].z = ndc.z;   // NDC.z in [−1..+1], for depth testing
+
+                invWs[j] = invW;
+                triUVs[j] = tri[j].uv;
+            }
+
+            RasterizeTriangleTextured(
+                pDat,
+                screenPts,          // screen x,y + NDC.z
+                invWs,              // 1/clip.w for perspective‐correct UV
+                triUVs,             // UV coords
+                texture,            // raw BMP data
+                16,                 // texWidth (hardcoded)
+                16,                 // texHeight (hardcoded)
+                intensity           // If you want to modulate by intensity, you could add it here
+            );
+        }
+    }
+}
+*/
 #endif
 
 /******************************************************************************
@@ -1496,7 +1400,8 @@ void World_PlaceBlockAt(World* world, int x, int y, int z, Block block)
         z < 0 || z >= WORLD_DEPTH)
         return;
 
-    int index = x + y * WORLD_WIDTH + z * WORLD_WIDTH * WORLD_HEIGHT;
+    // Minecraft-style indexing: Z-major, then Y, then X
+    int index = x + z * WORLD_WIDTH + y * WORLD_WIDTH * WORLD_DEPTH;
     world->chunk[index] = block;
 }
 
@@ -1524,39 +1429,11 @@ void BuildHollowRectangularWall(World* world, Block wallBlock,
         for (int x = startX; x < startX + width; ++x) {
             for (int z = startZ; z < startZ + depth; ++z) {
                 // Place blocks only on edges:
-                // If we're on the boundary in X or Z axis
                 if (x == startX || x == startX + width - 1 ||
                     z == startZ || z == startZ + depth - 1)
                 {
-                    int index = x + y * WORLD_WIDTH + z * WORLD_WIDTH * WORLD_HEIGHT;
-
-                    // Make sure index is within bounds before placing block
-                    if (index >= 0 && index < WORLD_WIDTH * WORLD_HEIGHT * WORLD_DEPTH) {
-                        world->chunk[index] = wallBlock;
-                    }
+                    World_PlaceBlockAt(world, x, y, z, wallBlock);
                 }
-            }
-        }
-    }
-}
-
-void BuildRoof(World* world, Block roofBlock)
-{
-    if (!world || !world->chunk)
-        return;
-
-    int startX = 3;
-    int startZ = 5;
-    int width = 10;
-    int depth = 6;
-    int roofY = 4; // y = wall height
-
-    for (int x = startX; x < startX + width; ++x) {
-        for (int z = startZ; z < startZ + depth; ++z) {
-            int index = x + roofY * WORLD_WIDTH + z * WORLD_WIDTH * WORLD_HEIGHT;
-
-            if (index >= 0 && index < WORLD_WIDTH * WORLD_HEIGHT * WORLD_DEPTH) {
-                world->chunk[index] = roofBlock;
             }
         }
     }

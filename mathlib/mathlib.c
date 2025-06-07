@@ -260,4 +260,102 @@ Vector2 InterpolateUV(Vector2 uvs[3], float invWs[3], Barycentric* bary)
 
     return (Vector2){ u, v };
 }
+
+bool IsInsideClipPlane(Vector4* v, ClipPlane plane) {
+    switch (plane) {
+    case PLANE_LEFT:   return v->x >= -v->w;
+    case PLANE_RIGHT:  return v->x <= v->w;
+    case PLANE_BOTTOM: return v->y >= -v->w;
+    case PLANE_TOP:    return v->y <= v->w;
+    case PLANE_NEAR:   return v->z >= -v->w;  // ← FIXED
+    case PLANE_FAR:    return v->z <= v->w;   // ← FIXED
+    default: return true;
+    }
+}
+
+float IntersectT(const Vector4* a, const Vector4* b, ClipPlane plane)
+{
+    float aVal = 0.0f, bVal = 0.0f;
+
+    switch (plane) {
+    case PLANE_LEFT:   aVal = a->x + a->w; bVal = b->x + b->w; break;
+    case PLANE_RIGHT:  aVal = a->x - a->w; bVal = b->x - b->w; break;
+    case PLANE_BOTTOM: aVal = a->y + a->w; bVal = b->y + b->w; break;
+    case PLANE_TOP:    aVal = a->y - a->w; bVal = b->y - b->w; break;
+    case PLANE_NEAR:   aVal = a->z + a->w; bVal = b->z + b->w; break;  // z <= -w → z + w <= 0
+    case PLANE_FAR:    aVal = a->z - a->w; bVal = b->z - b->w; break;  // z >= +w → z - w >= 0
+    }
+
+    float denom = aVal - bVal;
+    if (fabsf(denom) < 1e-6f) return 0.0f;
+    return aVal / denom;
+}
+
+VertexOut InterpolateVertex(const VertexOut* a, const VertexOut* b, float t) {
+    VertexOut out;
+    out.clipPos.x = a->clipPos.x + t * (b->clipPos.x - a->clipPos.x);
+    out.clipPos.y = a->clipPos.y + t * (b->clipPos.y - a->clipPos.y);
+    out.clipPos.z = a->clipPos.z + t * (b->clipPos.z - a->clipPos.z);
+    out.clipPos.w = a->clipPos.w + t * (b->clipPos.w - a->clipPos.w);
+
+    out.uv.x = a->uv.x + t * (b->uv.x - a->uv.x);
+    out.uv.y = a->uv.y + t * (b->uv.y - a->uv.y);
+
+    out.worldPos.x = a->worldPos.x + t * (b->worldPos.x - a->worldPos.x);
+    out.worldPos.y = a->worldPos.y + t * (b->worldPos.y - a->worldPos.y);
+    out.worldPos.z = a->worldPos.z + t * (b->worldPos.z - a->worldPos.z);
+
+    return out;
+}
+
+void ClipPolygonAgainstPlane(VertexOut* inVerts, int inCount, ClipPlane plane, VertexOut* outVerts, int* outCount) {
+    *outCount = 0;
+
+    for (int i = 0; i < inCount; ++i) {
+        VertexOut* curr = &inVerts[i];
+        VertexOut* prev = &inVerts[(i + inCount - 1) % inCount];
+
+        bool currInside = IsInsideClipPlane(&curr->clipPos, plane);
+        bool prevInside = IsInsideClipPlane(&prev->clipPos, plane);
+
+        if (currInside && prevInside) {
+            outVerts[(*outCount)++] = *curr;
+        }
+        else if (!currInside && prevInside) {
+            float t = IntersectT(&prev->clipPos, &curr->clipPos, plane);
+            outVerts[(*outCount)++] = InterpolateVertex(prev, curr, t);
+        }
+        else if (currInside && !prevInside) {
+            float t = IntersectT(&curr->clipPos, &prev->clipPos, plane);
+            outVerts[(*outCount)++] = InterpolateVertex(curr, prev, t);
+            outVerts[(*outCount)++] = *curr;
+        }
+        // else both outside: discard
+    }
+}
+
+int ClipTriangleAgainstFrustum(VertexOut inVerts[3], VertexOut outVerts[10]) {
+    VertexOut buffer1[10];
+    VertexOut buffer2[10];
+    int inCount = 3;
+    memcpy(buffer1, inVerts, sizeof(VertexOut) * 3);
+
+    VertexOut* currIn = buffer1;
+    VertexOut* currOut = buffer2;
+
+    for (int i = 0; i < 6; ++i) {
+        int outCount = 0;
+        ClipPolygonAgainstPlane(currIn, inCount, (ClipPlane)i, currOut, &outCount);
+        if (outCount == 0) return 0;
+
+        // Swap input/output buffers
+        VertexOut* tmp = currIn;
+        currIn = currOut;
+        currOut = tmp;
+        inCount = outCount;
+    }
+
+    memcpy(outVerts, currIn, sizeof(VertexOut) * inCount);
+    return inCount;
+}
 #endif

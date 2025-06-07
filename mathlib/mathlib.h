@@ -46,6 +46,13 @@ typedef struct {
     float lambda1, lambda2, lambda3;
 } Barycentric;
 
+typedef enum {
+    PLANE_LEFT, PLANE_RIGHT,
+    PLANE_BOTTOM, PLANE_TOP,
+    PLANE_NEAR, PLANE_FAR
+} ClipPlane;
+
+
 
 // Math forward declarations
 #if 1
@@ -71,6 +78,12 @@ Vector4 TransformVertex4(Vector3 v, Matrix4x4 m);
 Matrix4x4 LookAt(Vector3 eye, Vector3 target, Vector3 up);
 Barycentric ComputeBarycentrics(Vector2 p, Vector2 a, Vector2 b, Vector2 c);
 Vector2 InterpolateUV(Vector2 uvs[3], const float invWs[3], Barycentric* bary);
+
+bool IsInsideClipPlane(Vector4* v, ClipPlane plane);
+float IntersectT(const Vector4* a, const Vector4* b, ClipPlane plane);
+VertexOut InterpolateVertex(const VertexOut* a, const VertexOut* b, float t);
+void ClipPolygonAgainstPlane(VertexOut* inVerts, int inCount, ClipPlane plane, VertexOut* outVerts, int* outCount);
+int ClipTriangleAgainstFrustum(VertexOut inVerts[3], VertexOut outVerts[10]);
 #endif
 
 #ifdef __cplusplus
