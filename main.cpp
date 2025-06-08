@@ -34,9 +34,6 @@ typedef struct {
     BYTE blockId;
 } Block;
 
-#define WORLD_CHUNKS_X      8
-#define WORLD_CHUNKS_Z      8
-
 #define CHUNK_SIZE_HORIZ    16
 #define CHUNK_SIZE_VERT     128
 
@@ -196,6 +193,8 @@ void RenderWorld(WindowData* pDat, Matrix4x4 view);
 Block* Chunk_GetBlock(Chunk* chunk, int x, int y, int z);
 Block* World_GetBlockAt(World* world, int x, int y, int z);
 void World_InitFlatGround(World* world, Block groundBlock);
+void World_AddChunk(World* world, int chunkX, int chunkZ);
+void EnsureChunksAroundCamera(World* world, Vector3 cameraPos);
 void BuildHollowRectangularWall(World* world, Block wallBlock,
     int startX, int startY, int startZ,
     int width, int height, int depth);
@@ -2256,6 +2255,8 @@ void UpdatePhysics(WindowData* pDat, float deltaTime)
     if (pDat->isOnGround && !pDat->flying)
         pDat->verticalVelocity = 0.0f;
 
+    EnsureChunksAroundCamera(&pDat->world, pDat->cameraPos);
+
     // --- Chunk tracking for rendering cache ---
     int camChunkX = (int)floorf(pDat->cameraPos.x / CHUNK_SIZE_HORIZ);
     int camChunkZ = (int)floorf(pDat->cameraPos.z / CHUNK_SIZE_HORIZ);
@@ -2348,13 +2349,6 @@ Chunk* World_GetChunkAt(World* world, int cx, int cz) {
     return NULL; // not found
 }
 
-int World_GetChunkIndex(World* world, int chunkX, int chunkZ)
-{
-    if (chunkX < 0 || chunkX >= WORLD_CHUNKS_X || chunkZ < 0 || chunkZ >= WORLD_CHUNKS_Z)
-        return -1;
-    return chunkX + chunkZ * WORLD_CHUNKS_X;
-}
-
 void GenerateChunk(Chunk* chunk)
 {
     chunk->dirty = TRUE;
@@ -2384,13 +2378,13 @@ void GenerateChunk(Chunk* chunk)
 
 void InitWorld(World* world)
 {
-    world->nChunks = WORLD_CHUNKS_X * WORLD_CHUNKS_Z;
+    world->nChunks = 8 * 8;
     world->chunks = (Chunk*)calloc(world->nChunks, sizeof(Chunk));
     if (!world->chunks) return;
 
     size_t i = 0;
-    for (int cz = 0; cz < WORLD_CHUNKS_Z; ++cz) {
-        for (int cx = 0; cx < WORLD_CHUNKS_X; ++cx) {
+    for (int cz = 0; cz < 8; ++cz) {
+        for (int cx = 0; cx < 8; ++cx) {
             Chunk* chunk = &world->chunks[i++];
             chunk->worldX = cx;
             chunk->worldY = 0; // always 0 since no vertical stack
@@ -2680,6 +2674,37 @@ Block* World_GetBlockAt(World* world, int x, int y, int z) {
 
     return Chunk_GetBlock(chunk, localX, y, localZ);
 }
+
+void World_AddChunk(World* world, int chunkX, int chunkZ) {
+    world->chunks = realloc(world->chunks, sizeof(Chunk) * (world->nChunks + 1));
+    Chunk* newChunk = &world->chunks[world->nChunks++];
+
+    memset(newChunk, 0, sizeof(Chunk));
+    newChunk->worldX = chunkX;
+    newChunk->worldY = 0;
+    newChunk->worldZ = chunkZ;
+
+    GenerateChunk(newChunk);  // Call your chunk generator
+}
+
+void EnsureChunksAroundCamera(World* world, Vector3 cameraPos) {
+    int camChunkX = (int)floorf(cameraPos.x / CHUNK_SIZE_HORIZ);
+    int camChunkZ = (int)floorf(cameraPos.z / CHUNK_SIZE_HORIZ);
+
+    const int radius = 4; // 4 chunks in each direction = 9x9 area
+
+    for (int dz = -radius; dz <= radius; ++dz) {
+        for (int dx = -radius; dx <= radius; ++dx) {
+            int chunkX = camChunkX + dx;
+            int chunkZ = camChunkZ + dz;
+
+            if (!World_GetChunkAt(world, chunkX, chunkZ)) {
+                World_AddChunk(world, chunkX, chunkZ);
+            }
+        }
+    }
+}
+
 
 void BuildHollowRectangularWall(World* world, Block wallBlock,
     int startX, int startY, int startZ,
