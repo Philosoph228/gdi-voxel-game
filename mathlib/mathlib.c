@@ -12,9 +12,27 @@ Vector3 CrossProduct(Vector3 a, Vector3 b) {
     return res;
 }
 
+// Vector3 addition: result = a + b
+Vector3 Add(Vector3 a, Vector3 b) {
+    return (Vector3) {
+        a.x + b.x,
+            a.y + b.y,
+            a.z + b.z
+    };
+}
+
 Vector3 Subtract(Vector3 a, Vector3 b) {
     Vector3 res = { a.x - b.x, a.y - b.y, a.z - b.z };
     return res;
+}
+
+// Vector3 scaling: result = v * s
+Vector3 Scale(Vector3 v, float s) {
+    return (Vector3) {
+        v.x* s,
+            v.y* s,
+            v.z* s
+    };
 }
 
 float DotProduct(Vector3 a, Vector3 b) {

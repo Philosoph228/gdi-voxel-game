@@ -57,7 +57,9 @@ typedef enum {
 // Math forward declarations
 #if 1
 Vector3 CrossProduct(Vector3 a, Vector3 b);
+Vector3 Add(Vector3 a, Vector3 b);
 Vector3 Subtract(Vector3 a, Vector3 b);
+Vector3 Scale(Vector3 v, float s);
 float DotProduct(Vector3 a, Vector3 b);
 float VectorLength(Vector3 v);
 Vector3 Normalize(Vector3 v);

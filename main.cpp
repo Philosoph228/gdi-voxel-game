@@ -27,12 +27,15 @@ typedef struct _tagObject {
 
 
 typedef struct {
-    BYTE* pTexture;
+    BYTE blockId;
 } Block;
 
 typedef struct {
     Block* chunk;
 } World;
+
+#define WORLD_CHUNKS_X 8
+#define WORLD_CHUNKS_Z 8
 
 
 typedef struct _WindowData {
@@ -45,11 +48,7 @@ typedef struct _WindowData {
     unsigned int width;
     unsigned int height;
     
-    BYTE* dirtTexture;
-    BYTE* planksTexture;
-    BYTE* obsidianTexture;
-    BYTE* bricksTexture;
-    BYTE* deepslateTexture;
+    BYTE** textures;
     Object object;
     Vector3 cameraPos;
     Vector3 forward;
@@ -66,7 +65,10 @@ typedef struct _WindowData {
     bool enableWireframe;
     bool flying;
     bool skipNextMouseDelta;
+    BYTE placeBlockId;
     float fov;
+    Vector3 velocity;
+    BOOL keyDown[256];
 
     float cameraFootY;       // Camera's foot position
     float verticalVelocity;  // Y-axis velocity (for jump/gravity)
@@ -74,9 +76,25 @@ typedef struct _WindowData {
 } WindowData;
 
 
-#define WORLD_WIDTH 32
-#define WORLD_HEIGHT 32
-#define WORLD_DEPTH 32
+#define WORLD_WIDTH 64
+#define WORLD_HEIGHT 128
+#define WORLD_DEPTH 64
+
+enum BlockId {
+    BLOCK_AIR,
+    BLOCK_STONE,
+    BLOCK_GRASS,
+    BLOCK_DIRT,
+    BLOCK_COBBLESTONE,
+    BLOCK_PLANKS,
+    BLOCK_GOLD,
+    BLOCK_IRON,
+    BLOCK_DOUBLE_SLAB,
+    BLOCK_BRICKS,
+    BLOCK_MOSSY_COBBLESTONE,
+    BLOCK_OBSIDIAN,
+    BLOCK_COUNT
+};
 
 static float angleX = 0.0f;
 static float angleY = 0.0f;
@@ -135,6 +153,7 @@ void DrawTriangles(WindowData* pDat, Matrix4x4 model, Matrix4x4 view, Matrix4x4 
 
 // World forward declarations
 #if 1
+void ResolveCollision(World* world, Vector3* currentPos, Vector3* nextPos, BOOL* outIsOnGround);
 void UpdatePhysics(WindowData* pDat, float deltaTime);
 bool RaycastBlock(
     World* world,
@@ -144,7 +163,9 @@ bool RaycastBlock(
     Vector3* hitPos,
     Vector3* hitNormal,
     Block** outBlock);
+void World_Init(World* world);
 void InitWorld(World* world);
+bool World_IsAABBBlocked(World* world, Vector3 min, Vector3 max);
 Block* World_GetBlockAt(World* world, int x, int y, int z);
 void World_PlaceBlockAt(World* world, int x, int y, int z, Block block);
 void World_InitFlatGround(World* world, Block groundBlock);
@@ -320,6 +341,26 @@ void LoadSettings(WindowData* pDat)
     fclose(fp);
 }
 
+void LoadWorld(World* world)
+{
+    FILE* fp = fopen("world.dat", "rb");
+    if (fp == NULL)
+        return;
+
+    fread(world->chunk, sizeof(Block) * WORLD_DEPTH * WORLD_HEIGHT * WORLD_WIDTH, 1, fp);
+    fclose(fp);
+}
+
+void SaveWorld(World* world)
+{
+    FILE* fp = fopen("world.dat", "wb");
+    if (fp == NULL)
+        return;
+
+    fwrite(world->chunk, sizeof(Block) * WORLD_DEPTH * WORLD_HEIGHT * WORLD_WIDTH, 1, fp);
+    fclose(fp);
+}
+
 void DrawCubeWireframe(WindowData* pDat,
     Matrix4x4 model,
     Matrix4x4 view,
@@ -404,12 +445,25 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         }
 
         {
+            pDat->textures = calloc(BLOCK_COUNT, sizeof(BYTE*));
+            if (!pDat->textures)
+            {
+                DestroyWindow(hwnd);
+                return FALSE;
+            }
+
             int w, h;
-            pDat->obsidianTexture = LoadBMP("obsidian.bmp", &w, &h);
-            pDat->planksTexture = LoadBMP("oak_planks.bmp", &w, &h);
-            pDat->dirtTexture = LoadBMP("dirt.bmp", &w, &h);
-            pDat->bricksTexture = LoadBMP("bricks.bmp", &w, &h);
-            pDat->deepslateTexture = LoadBMP("cobbled_deepslate.bmp", &w, &h);
+            pDat->textures[BLOCK_STONE]                 = LoadBMP("textures/stone.bmp", &w, &h);
+            pDat->textures[BLOCK_GRASS]                 = LoadBMP("textures/grass.bmp", &w, &h);
+            pDat->textures[BLOCK_DIRT]                  = LoadBMP("textures/dirt.bmp", &w, &h);
+            pDat->textures[BLOCK_COBBLESTONE]           = LoadBMP("textures/cobblestone.bmp", &w, &h);
+            pDat->textures[BLOCK_PLANKS]                = LoadBMP("textures/planks.bmp", &w, &h);
+            pDat->textures[BLOCK_GOLD]                  = LoadBMP("textures/gold.bmp", &w, &h);
+            pDat->textures[BLOCK_IRON]                  = LoadBMP("textures/iron.bmp", &w, &h);
+            pDat->textures[BLOCK_DOUBLE_SLAB]           = LoadBMP("textures/double_slab.bmp", &w, &h);
+            pDat->textures[BLOCK_BRICKS]                = LoadBMP("textures/bricks.bmp", &w, &h);
+            pDat->textures[BLOCK_MOSSY_COBBLESTONE]     = LoadBMP("textures/mossy_cobblestone.bmp", &w, &h);
+            pDat->textures[BLOCK_OBSIDIAN]              = LoadBMP("textures/obsidian.bmp", &w, &h);
         }
 
 
@@ -439,15 +493,17 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             return FALSE;
         }
 
+        pDat->placeBlockId = BLOCK_DIRT;
         pDat->light = (Vector4){0.0f, -1.0f, 0.0f, 0.0f};
         pDat->skipNextMouseDelta = false;
         pDat->object = LoadOBJ("cube.obj");
         pDat->enableWireframe = true;
 
         InitWorld(&pDat->world);
-        //World_PlaceBlockAt(&pDat->world, 0, 0, 0, (Block) {.pTexture = pDat->bricksTexture});
-        World_InitFlatGround(&pDat->world, (Block) { .pTexture = pDat->dirtTexture });
-        BuildHouse(&pDat->world, (Block) { .pTexture = pDat->planksTexture }, (Block) { .pTexture = pDat->bricksTexture });
+        LoadWorld(&pDat->world);
+        // //World_PlaceBlockAt(&pDat->world, 0, 0, 0, (Block) {.pTexture = pDat->bricksTexture});
+        // World_InitFlatGround(&pDat->world, (Block) { .blockId = BLOCK_DIRT });
+        // BuildHouse(&pDat->world, (Block) { .blockId = BLOCK_PLANKS }, (Block) { .blockId = BLOCK_BRICKS });
 
         return TRUE;
     }
@@ -484,7 +540,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 printf("Hit block at (%.1f, %.1f, %.1f)\n", hitBlock.x, hitBlock.y, hitBlock.z);
 
                 // Example: highlight it or remove it
-                block->pTexture = NULL;
+                block->blockId = BLOCK_AIR;
             }
         }
         else {
@@ -506,6 +562,35 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     }
     return 0;
 
+    case WM_MOUSEWHEEL:
+    {
+        short delta = GET_WHEEL_DELTA_WPARAM(wParam);
+
+        if (delta > 0)
+        {
+            // Scroll up = next block
+            pDat->placeBlockId = (pDat->placeBlockId + 1) % BLOCK_COUNT;
+        }
+        else if (delta < 0)
+        {
+            // Scroll down = previous block
+            pDat->placeBlockId = (pDat->placeBlockId - 1 + BLOCK_COUNT) % BLOCK_COUNT;
+        }
+        return 0;
+    }
+
+    case WM_MBUTTONDOWN:
+    {
+        Vector3 hitBlock, normal;
+        Block* block = NULL;
+        if (RaycastBlock(&pDat->world, pDat->cameraPos, pDat->forward, 10.0f, &hitBlock, &normal, &block)) {
+            printf("Hit block at (%.1f, %.1f, %.1f)\n", hitBlock.x, hitBlock.y, hitBlock.z);
+
+            pDat->placeBlockId = block->blockId;
+        }
+    }
+        break;
+
     case WM_RBUTTONDOWN:
     {
         if (!pDat->bMouseCaptured)
@@ -526,10 +611,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 nz >= 0 && nz < WORLD_DEPTH)
             {
                 Block* target = World_GetBlockAt(&pDat->world, nx, ny, nz);
-                if (target && target->pTexture == NULL)
+                if (target && target->blockId == BLOCK_AIR)
                 {
                     // Place a block: choose a texture, e.g. dirt
-                    target->pTexture = pDat->dirtTexture;
+                    target->blockId = pDat->placeBlockId;
 
                     // Optional: request redraw
                     InvalidateRect(hwnd, NULL, FALSE);
@@ -573,7 +658,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         return 0;
 
     case WM_KEYDOWN: {
-        float moveStep = 0.5f;
+        pDat->keyDown[wParam] = TRUE;
+
+        float moveSpeed = 2.0f;
 
         if (wParam == VK_ESCAPE && pDat->bMouseCaptured) {
             ReleaseCapture();
@@ -581,81 +668,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             ShowCursor(TRUE);
         }
 
-        // Always recompute forward & right from the latest yaw/pitch
-        pDat->forward = (Vector3){
-            cosf(pDat->pitch) * sinf(pDat->yaw),
-            sinf(pDat->pitch),
-            cosf(pDat->pitch) * cosf(pDat->yaw)
-        };
-        pDat->right = Normalize((Vector3) {
-            sinf(pDat->yaw - 3.14159265f / 2.0f),
-            0.0f,
-            cosf(pDat->yaw - 3.14159265f / 2.0f)
-        });
-
-        bool bFlying = pDat->flying;
-
         switch (wParam) {
-
-        case 'W':  // Move forward on XZ plane
-            if (bFlying)
-            {
-                pDat->cameraPos.x += pDat->forward.x * moveStep;
-                pDat->cameraPos.y += pDat->forward.y * moveStep;
-                pDat->cameraPos.z += pDat->forward.z * moveStep;
-            }
-            else {
-                pDat->cameraPos.x += pDat->forward.x * moveStep;
-                pDat->cameraPos.z += pDat->forward.z * moveStep;
-            }
-            break;
-        case 'S':  // Move backward on XZ plane
-            if (bFlying)
-            {
-                pDat->cameraPos.x -= pDat->forward.x * moveStep;
-                pDat->cameraPos.y -= pDat->forward.y * moveStep;
-                pDat->cameraPos.z -= pDat->forward.z * moveStep;
-            }
-            else {
-                pDat->cameraPos.x -= pDat->forward.x * moveStep;
-                pDat->cameraPos.z -= pDat->forward.z * moveStep;
-            }
-            break;
-        case 'A':  // Strafe left
-            pDat->cameraPos.x -= pDat->right.x * moveStep;
-            pDat->cameraPos.z -= pDat->right.z * moveStep;
-            break;
-        case 'D':  // Strafe right
-            pDat->cameraPos.x += pDat->right.x * moveStep;
-            pDat->cameraPos.z += pDat->right.z * moveStep;
-            break;
-        case 'C':   // Toggle clipping
-            pDat->enableClipping = !pDat->enableClipping;
-            break;
-        case 'V':   // Toggle wireframe
-            pDat->enableWireframe = !pDat->enableWireframe;
-            break;
-        case 'F':   // Toggle flying
-            pDat->flying = !pDat->flying;
-            break;
-        case VK_SHIFT:  // move down (world‐space Y)
-            if (bFlying)
-            {
-                pDat->cameraPos.y -= moveStep;
-            }
-            break;
-        case VK_SPACE:  // move up (world‐space Y)
-            if (bFlying)
-            {
-                pDat->cameraPos.y += moveStep;
-            }
-            else {
-                if (pDat->isOnGround) {
-                    pDat->verticalVelocity = 5.0f;
-                    pDat->isOnGround = FALSE;
-                }
-            }
-            break;
         case 'Z':
         {
             pDat->fov -= 1.f;
@@ -678,11 +691,20 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             pDat->projection = PerspectiveMatrix(fovRadians, aspect, nearPlane, farPlane);
         }
             break;
+        case 'Q':
+        {
+            pDat->cameraPos = (Vector3){ 16.0f, 100.0f, 16.0f };
+        }
+            break;
         }
 
         InvalidateRect(hwnd, NULL, FALSE); // redraw with updated camera
         break;
     }
+
+    case WM_KEYUP:
+        pDat->keyDown[wParam] = FALSE;
+        break;
 
     case WM_KILLFOCUS: {
         if (pDat->bMouseCaptured) {
@@ -723,6 +745,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         totalTime += deltaTime;
         UpdateSunDirection(pDat, totalTime, 0.1f); // Adjust cycle speed (radians/sec)
 
+
+
+        // RENDER
         ClearBackbufferWithWhite(pDat);
         ClearZBuffer(pDat);
 
@@ -755,35 +780,27 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         Vector3 up = { 0.0f, 1.0f, 0.0f };
         Matrix4x4 view = LookAt(pDat->cameraPos, target, up);
 
-        BYTE* textures[] = {
-            pDat->dirtTexture,
-            pDat->planksTexture,
-            pDat->obsidianTexture,
-            pDat->bricksTexture,
-            pDat->deepslateTexture
-        };
-
         for (int y = 0; y < WORLD_HEIGHT; ++y) {
             for (int z = 0; z < WORLD_DEPTH; ++z) {
                 for (int x = 0; x < WORLD_WIDTH; ++x) {
                     Block* block = World_GetBlockAt(&pDat->world, x, y, z);
 
-                    if (!block || block->pTexture == NULL)
+                    if (!block || block->blockId == BLOCK_AIR)
                         continue; // Skip empty blocks or out-of-bounds (shouldn't happen)
 
                     // Face culling using neighbors
                     int visibleFaces = 0;
-                    if (!World_GetBlockAt(&pDat->world, x + 1, y, z) || World_GetBlockAt(&pDat->world, x + 1, y, z)->pTexture == NULL)
+                    if (!World_GetBlockAt(&pDat->world, x + 1, y, z) || World_GetBlockAt(&pDat->world, x + 1, y, z)->blockId == BLOCK_AIR)
                         visibleFaces |= (1 << 0); // +X
-                    if (!World_GetBlockAt(&pDat->world, x - 1, y, z) || World_GetBlockAt(&pDat->world, x - 1, y, z)->pTexture == NULL)
+                    if (!World_GetBlockAt(&pDat->world, x - 1, y, z) || World_GetBlockAt(&pDat->world, x - 1, y, z)->blockId == BLOCK_AIR)
                         visibleFaces |= (1 << 1); // -X
-                    if (!World_GetBlockAt(&pDat->world, x, y + 1, z) || World_GetBlockAt(&pDat->world, x, y + 1, z)->pTexture == NULL)
+                    if (!World_GetBlockAt(&pDat->world, x, y + 1, z) || World_GetBlockAt(&pDat->world, x, y + 1, z)->blockId == BLOCK_AIR)
                         visibleFaces |= (1 << 2); // +Y
-                    if (!World_GetBlockAt(&pDat->world, x, y - 1, z) || World_GetBlockAt(&pDat->world, x, y - 1, z)->pTexture == NULL)
+                    if (!World_GetBlockAt(&pDat->world, x, y - 1, z) || World_GetBlockAt(&pDat->world, x, y - 1, z)->blockId == BLOCK_AIR)
                         visibleFaces |= (1 << 3); // -Y
-                    if (!World_GetBlockAt(&pDat->world, x, y, z + 1) || World_GetBlockAt(&pDat->world, x, y, z + 1)->pTexture == NULL)
+                    if (!World_GetBlockAt(&pDat->world, x, y, z + 1) || World_GetBlockAt(&pDat->world, x, y, z + 1)->blockId == BLOCK_AIR)
                         visibleFaces |= (1 << 4); // +Z
-                    if (!World_GetBlockAt(&pDat->world, x, y, z - 1) || World_GetBlockAt(&pDat->world, x, y, z - 1)->pTexture == NULL)
+                    if (!World_GetBlockAt(&pDat->world, x, y, z - 1) || World_GetBlockAt(&pDat->world, x, y, z - 1)->blockId == BLOCK_AIR)
                         visibleFaces |= (1 << 5); // -Z
 
                     if (visibleFaces == 0)
@@ -816,7 +833,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                         T,
                         view,
                         pDat->projection,
-                        block->pTexture,
+                        pDat->textures[block->blockId],
                         visibleFaces
                     );
                 }
@@ -833,17 +850,17 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 float z = hitBlock.z;
 
                 int visibleFaces = 0;
-                if (!World_GetBlockAt(&pDat->world, x + 1, y, z) || World_GetBlockAt(&pDat->world, x + 1, y, z)->pTexture == NULL)
+                if (!World_GetBlockAt(&pDat->world, x + 1, y, z) || World_GetBlockAt(&pDat->world, x + 1, y, z)->blockId == BLOCK_AIR)
                     visibleFaces |= (1 << 0); // +X
-                if (!World_GetBlockAt(&pDat->world, x - 1, y, z) || World_GetBlockAt(&pDat->world, x - 1, y, z)->pTexture == NULL)
+                if (!World_GetBlockAt(&pDat->world, x - 1, y, z) || World_GetBlockAt(&pDat->world, x - 1, y, z)->blockId == BLOCK_AIR)
                     visibleFaces |= (1 << 1); // -X
-                if (!World_GetBlockAt(&pDat->world, x, y + 1, z) || World_GetBlockAt(&pDat->world, x, y + 1, z)->pTexture == NULL)
+                if (!World_GetBlockAt(&pDat->world, x, y + 1, z) || World_GetBlockAt(&pDat->world, x, y + 1, z)->blockId == BLOCK_AIR)
                     visibleFaces |= (1 << 2); // +Y
-                if (!World_GetBlockAt(&pDat->world, x, y - 1, z) || World_GetBlockAt(&pDat->world, x, y - 1, z)->pTexture == NULL)
+                if (!World_GetBlockAt(&pDat->world, x, y - 1, z) || World_GetBlockAt(&pDat->world, x, y - 1, z)->blockId == BLOCK_AIR)
                     visibleFaces |= (1 << 3); // -Y
-                if (!World_GetBlockAt(&pDat->world, x, y, z + 1) || World_GetBlockAt(&pDat->world, x, y, z + 1)->pTexture == NULL)
+                if (!World_GetBlockAt(&pDat->world, x, y, z + 1) || World_GetBlockAt(&pDat->world, x, y, z + 1)->blockId == BLOCK_AIR)
                     visibleFaces |= (1 << 4); // +Z
-                if (!World_GetBlockAt(&pDat->world, x, y, z - 1) || World_GetBlockAt(&pDat->world, x, y, z - 1)->pTexture == NULL)
+                if (!World_GetBlockAt(&pDat->world, x, y, z - 1) || World_GetBlockAt(&pDat->world, x, y, z - 1)->blockId == BLOCK_AIR)
                     visibleFaces |= (1 << 5); // -Z
 
                 if (visibleFaces != 0)
@@ -858,6 +875,51 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 }
                 
             }
+        }
+
+        if (pDat->placeBlockId != BLOCK_AIR) {
+            float isoYaw = 3.14159f / 4.0f;                  // 45°
+            float isoPitch = atanf(1.0f / sqrtf(2.0f));        // ≈35.264°
+            float radius = 3.0f;                             // Distance from center
+
+            Vector3 isoCamPos = {
+                cosf(isoYaw) * cosf(isoPitch) * radius,
+                sinf(isoPitch) * radius,
+                sinf(isoYaw) * cosf(isoPitch) * radius
+            };
+
+            Vector3 center = { 0.0f, 0.0f, 0.0f };
+            Matrix4x4 view = LookAt(isoCamPos, center, (Vector3) { 0, 1, 0 });
+
+            // === 2. Use narrow FOV for isometric-like appearance ===
+            float fov = 20.0f * (3.14159f / 180.0f); // 20 degree vertical FOV
+            float aspect = pDat->width / (float)pDat->height;                     // Square viewport
+            float nearZ = 0.1f;
+            float farZ = 100.0f;
+            Matrix4x4 projection = PerspectiveMatrix(fov, aspect, nearZ, farZ);
+
+            // === 3. Translate to fixed screen-space corner (bottom right) ===
+            float screenSize = 80.0f; // HUD block size in pixels
+
+            // Center in screen corner
+            float screenX = pDat->width - screenSize - 10.0f;
+            float screenY = pDat->height - screenSize - 10.0f;
+
+            Matrix4x4 translate = TranslationMatrix(0.2f, 0.0f, 0);
+            Matrix4x4 scale = ScalingMatrix(0.01f, 0.01f, 0.01f);
+            Matrix4x4 hudModel = MatrixMultiply(translate, scale);
+
+
+            ClearZBuffer(pDat);
+            // === 4. Draw the selected block in HUD ===
+            DrawCube(
+                pDat,
+                hudModel,
+                view,
+                projection,
+                pDat->textures[pDat->placeBlockId],
+                0xFFFFFFFF // show 3–5 faces: tweak if needed
+            );
         }
 
         {
@@ -894,6 +956,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_DESTROY:
         
         SaveSettings(pDat);
+        SaveWorld(&pDat->world);
         CleanupBackbuffer(pDat);
 
         if (pDat)
@@ -2047,21 +2110,119 @@ void DrawTriangles(WindowData* pDat,
 * WORLD                                                                       *
 *******************************************************************************/
 #if 1
+void ResolveCollision(World* world, Vector3* currentPos, Vector3* nextPos, BOOL* outIsOnGround)
+{
+    const float width = 0.3f;
+    const float height = 3.0f;
+    const float hh = height * 0.5f;
+
+    *outIsOnGround = FALSE;
+
+    Vector3 pos = *currentPos;
+    Vector3 velocity = {
+        nextPos->x - currentPos->x,
+        nextPos->y - currentPos->y,
+        nextPos->z - currentPos->z
+    };
+
+    // Resolve movement axis-by-axis (x = 0, y = 1, z = 2)
+    for (int axis = 0; axis < 3; ++axis) {
+        // Move one axis
+        if (axis == 0) pos.x += velocity.x;
+        if (axis == 1) pos.y += velocity.y;
+        if (axis == 2) pos.z += velocity.z;
+
+        Vector3 min = {
+            pos.x - width,
+            pos.y - hh,
+            pos.z - width
+        };
+        Vector3 max = {
+            pos.x + width,
+            pos.y + hh,
+            pos.z + width
+        };
+
+        if (World_IsAABBBlocked(world, min, max)) {
+            // Undo movement on this axis
+            if (axis == 0) pos.x -= velocity.x;
+            if (axis == 1) {
+                pos.y -= velocity.y;
+                if (velocity.y < 0.0f)
+                    *outIsOnGround = TRUE;
+            }
+            if (axis == 2) pos.z -= velocity.z;
+        }
+    }
+
+    *nextPos = pos;
+}
+
 void UpdatePhysics(WindowData* pDat, float deltaTime)
 {
     const float gravity = -9.8f;
-    const float groundY = 3.5f;
+    const float moveSpeed = 4.0f; // units per second
 
-    if (!pDat->isOnGround) {
-        pDat->verticalVelocity += gravity * deltaTime;
-        pDat->cameraPos.y += pDat->verticalVelocity * deltaTime;
+    // -- Compute movement from key state --
+    Vector3 inputMove = { 0 };
 
-        if (pDat->cameraPos.y <= groundY) {
-            pDat->cameraPos.y = groundY;
-            pDat->verticalVelocity = 0.0f;
-            pDat->isOnGround = TRUE;
+    if (pDat->keyDown['W']) {
+        Vector3 fwd = { pDat->forward.x, 0, pDat->forward.z };
+        inputMove = Add(inputMove, Normalize(fwd));
+    }
+    if (pDat->keyDown['S']) {
+        Vector3 back = { -pDat->forward.x, 0, -pDat->forward.z };
+        inputMove = Add(inputMove, Normalize(back));
+    }
+    if (pDat->keyDown['A']) {
+        inputMove = Add(inputMove, pDat->right);
+    }
+    if (pDat->keyDown['D']) {
+        
+        inputMove = Add(inputMove, Scale(pDat->right, -1.0f));
+    }
+    if (pDat->flying) {
+        if (pDat->keyDown[VK_SPACE])
+            inputMove.y += 1.0f;
+        if (pDat->keyDown[VK_SHIFT])
+            inputMove.y -= 1.0f;
+    }
+    else {
+        if (pDat->keyDown[VK_SPACE] && pDat->isOnGround) {
+            pDat->verticalVelocity = 5.0f;
+            pDat->isOnGround = FALSE;
         }
     }
+
+    // Normalize and apply move speed
+    if (VectorLength(inputMove) > 0.001f) {
+        inputMove = Normalize(inputMove);
+        inputMove = Scale(inputMove, moveSpeed);
+    }
+
+    // Apply gravity
+    if (!pDat->flying)
+        pDat->verticalVelocity += gravity * deltaTime;
+
+    // Combine vertical and movement velocity
+    Vector3 totalVelocity = {
+        inputMove.x,
+        pDat->flying ? inputMove.y : pDat->verticalVelocity,
+        inputMove.z
+    };
+
+    // Predict next position
+    Vector3 nextPos = Add(pDat->cameraPos, Scale(totalVelocity, deltaTime));
+
+    // Resolve collision
+    ResolveCollision(&pDat->world, &pDat->cameraPos, &nextPos, &pDat->isOnGround);
+
+    // Final position after collision
+    pDat->cameraPos = nextPos;
+
+    // Stop falling on ground
+    if (pDat->isOnGround && !pDat->flying)
+        pDat->verticalVelocity = 0.0f;
 }
 
 bool RaycastBlock(
@@ -2095,7 +2256,7 @@ bool RaycastBlock(
 
     while (t <= maxDistance) {
         Block* block = World_GetBlockAt(world, x, y, z);
-        if (block && block->pTexture) {
+        if (block && block->blockId != BLOCK_AIR) {
             if (hitPos) *hitPos = (Vector3){ (float)x, (float)y, (float)z };
             if (outBlock) *outBlock = block;
             return true;
@@ -2128,6 +2289,27 @@ bool RaycastBlock(
 void InitWorld(World* world)
 {
     world->chunk = (Block*)calloc(1, sizeof(Block) * (WORLD_WIDTH * WORLD_HEIGHT * WORLD_DEPTH));
+}
+
+bool World_IsAABBBlocked(World* world, Vector3 min, Vector3 max)
+{
+    int x0 = (int)floorf(min.x);
+    int y0 = (int)floorf(min.y);
+    int z0 = (int)floorf(min.z);
+    int x1 = (int)floorf(max.x);
+    int y1 = (int)floorf(max.y);
+    int z1 = (int)floorf(max.z);
+
+    for (int y = y0; y <= y1; ++y) {
+        for (int z = z0; z <= z1; ++z) {
+            for (int x = x0; x <= x1; ++x) {
+                Block* block = World_GetBlockAt(world, x, y, z);
+                if (block && block->blockId != BLOCK_AIR)
+                    return true;
+            }
+        }
+    }
+    return false;
 }
 
 Block* World_GetBlockAt(World* world, int x, int y, int z)
