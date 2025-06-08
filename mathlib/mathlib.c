@@ -65,17 +65,16 @@ Vector4 MultiplyMatrixVector(Matrix4x4 m, Vector4 v) {
 }
 
 Matrix4x4 PerspectiveMatrix(float fovRadians, float aspect, float nearPlane, float farPlane) {
-    float f = 1.0f / tanf(fovRadians / 2.0f);
-    float range = nearPlane - farPlane;
+    float f = 1.0f / tanf(fovRadians * 0.5f);
+    float rangeInv = 1.0f / (nearPlane - farPlane); // note the order
 
     Matrix4x4 mat = { 0 };
 
     mat.m[0][0] = f / aspect;
     mat.m[1][1] = f;
-    mat.m[2][2] = (farPlane + nearPlane) / range;
+    mat.m[2][2] = (farPlane + nearPlane) * rangeInv;
     mat.m[2][3] = -1.0f;
-    mat.m[3][2] = (2.0f * farPlane * nearPlane) / range;
-    mat.m[3][3] = 0.0f;
+    mat.m[3][2] = (2.0f * farPlane * nearPlane) * rangeInv;
 
     return mat;
 }
@@ -323,6 +322,7 @@ VertexOut InterpolateVertex(const VertexOut* a, const VertexOut* b, float t) {
     out.worldPos.x = a->worldPos.x + t * (b->worldPos.x - a->worldPos.x);
     out.worldPos.y = a->worldPos.y + t * (b->worldPos.y - a->worldPos.y);
     out.worldPos.z = a->worldPos.z + t * (b->worldPos.z - a->worldPos.z);
+    out.invW = a->invW + t * (b->invW - a->invW);
 
     return out;
 }
@@ -362,12 +362,13 @@ int ClipTriangleAgainstFrustum(VertexOut inVerts[3], VertexOut outVerts[10]) {
     VertexOut* currIn = buffer1;
     VertexOut* currOut = buffer2;
 
-    for (int i = 0; i < 6; ++i) {
+    // Clip only against LEFT, RIGHT, BOTTOM, TOP planes (indices 0 to 3)
+    for (int i = 0; i < 4; ++i) {
         int outCount = 0;
         ClipPolygonAgainstPlane(currIn, inCount, (ClipPlane)i, currOut, &outCount);
         if (outCount == 0) return 0;
 
-        // Swap input/output buffers
+        // Swap buffers
         VertexOut* tmp = currIn;
         currIn = currOut;
         currOut = tmp;

@@ -768,20 +768,19 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         }
             break;
         case 'Q':
-        {
             pDat->cameraPos = (Vector3){ 16.0f, 100.0f, 16.0f };
-        }
             break;
         case 'V':
-        {
             pDat->enableWireframe = !pDat->enableWireframe;
-        }
             break;
         case 'F':
             pDat->flying = !pDat->flying;
             break;
         case 'B':
             g_debugBreak = true;
+            break;
+        case 'C':
+            pDat->enableClipping = !pDat->enableClipping;
             break;
         }
 
@@ -1577,18 +1576,9 @@ void RasterizeTriangleTextured(
                     int rowBytes = ((texWidth * 3 + 3) & ~3);
                     BYTE* texel = &texture[texY * rowBytes + texX * 3];
 
-                    
                     float scaledIntensity = 128.0f + (intesity * 127.0f);
-
                     
                     unsigned char* dst = (unsigned char*)pDat->pPixels + idx * 4;
-                    
-                    /*
-                    dst[0] = (BYTE)fminf(255.0f, texel[0] * (scaledIntensity / 255.0f)); // B
-                    dst[1] = (BYTE)fminf(255.0f, texel[1] * (scaledIntensity / 255.0f)); // G
-                    dst[2] = (BYTE)fminf(255.0f, texel[2] * (scaledIntensity / 255.0f)); // R
-                    dst[3] = 255; // A
-                    */
 
                     float scale = scaledIntensity / 255.0f;
                     BYTE r = texel[2] * scale;
@@ -1614,6 +1604,57 @@ void RasterizeTriangleTextured(
     }
 }
 
+bool IsTriangleInsideFrustum(const VertexOut vs[3]) {
+    for (int plane = 0; plane < 6; ++plane) {
+        int outside = 0;
+        for (int i = 0; i < 3; ++i) {
+            if (!IsInsideClipPlane(&vs[i].clipPos, (ClipPlane)plane))
+                outside++;
+        }
+        if (outside == 3)
+            return false; // triangle is outside this plane
+    }
+    return true; // not rejected by any plane
+}
+
+static void EmitTriangle(WindowData* pDat, VertexOut tri[3], BYTE* texture, Vector3 lightDir) {
+    // flat shading in view space
+    Vector3 N = ComputeNormal(tri[0].worldPos, tri[1].worldPos, tri[2].worldPos);
+    float intensity = DotProduct(N, (Vector3) { pDat->light.x, pDat->light.y, pDat->light.z });
+
+    if (intensity < 0.1f) intensity = 0.1f;
+
+    Vector3 screen[3];
+    float invW[3];
+    Vector2 uv[3];
+
+    for (int i = 0; i < 3; ++i) {
+        float iw = 1.0f / tri[i].clipPos.w;
+        invW[i] = iw;
+        Vector4 c = tri[i].clipPos;
+        Vector3 ndc = { c.x * iw, c.y * iw, c.z * iw };
+        screen[i].x = (ndc.x * 0.5f + 0.5f) * pDat->width;
+        screen[i].y = (1.0f - (ndc.y * 0.5f + 0.5f)) * pDat->height;
+        screen[i].z = ndc.z;
+        uv[i] = tri[i].uv;
+    }
+
+    if (pDat->enableWireframe) {
+        for (int i = 0; i < 3; ++i) {
+            int j = (i + 1) % 3;
+            DrawLine(pDat,
+                (int)screen[i].x, (int)screen[i].y,
+                (int)screen[j].x, (int)screen[j].y,
+                255, 255, 255);
+        }
+    }
+    else {
+        RasterizeTriangleTextured(pDat, screen, invW, uv, texture, 16, 16, intensity);
+    }
+}
+
+
+
 void DrawCube(WindowData* pDat,
     Matrix4x4   model,          // model-to-world transform
     Matrix4x4   view,           // world-to-view tranform
@@ -1621,18 +1662,22 @@ void DrawCube(WindowData* pDat,
     BYTE* texture,
     int visibleFaces)
 {
+    // 1) build MVP
     Matrix4x4 modelView = MatrixMultiply(view, model);
     Matrix4x4 mvp = MatrixMultiply(projection, modelView);
 
+    // 2) camera in view space for backface culling
     Vector4 camWorld4 = { pDat->cameraPos.x, pDat->cameraPos.y, pDat->cameraPos.z, 1.0f };
     Vector4 camView4 = MultiplyMatrixVector(view, camWorld4);
     Vector3 camView = { camView4.x / camView4.w,
-                          camView4.y / camView4.w,
-                          camView4.z / camView4.w };
+                            camView4.y / camView4.w,
+                            camView4.z / camView4.w };
 
+    // 3) light in view space
     Vector4 lightView4 = MultiplyMatrixVector(view, (Vector4) { pDat->light.x, pDat->light.y, pDat->light.z, 0.0f });
     Vector3 lightDir = Normalize((Vector3) { lightView4.x, lightView4.y, lightView4.z });
 
+    // cube data
     static const Vector3 cubeVerts[] = {
         {+0.5f, -0.5f, -0.5f}, {+0.5f, +0.5f, -0.5f}, {+0.5f, +0.5f, +0.5f}, {+0.5f, -0.5f, +0.5f}, // +X
         {-0.5f, -0.5f, +0.5f}, {-0.5f, +0.5f, +0.5f}, {-0.5f, +0.5f, -0.5f}, {-0.5f, -0.5f, -0.5f}, // -X
@@ -1660,81 +1705,79 @@ void DrawCube(WindowData* pDat,
         {20,21,22,20,22,23},     // -Z
     };
 
+    // temporary for clipping
+    VertexOut clipPoly[16];
+
+    // for each visible face
     for (int face = 0; face < 6; ++face)
     {
+        // if (!(visibleFaces & (1 << iCubeFace))) continue;
         if ((visibleFaces & (1 << face)) == 0) continue;
 
+        // two triangles per face
         for (int i = 0; i < 6; i += 3)
         {
             VertexOut vs[3];
             bool skip = false;
 
+            // build input triangle
             for (int j = 0; j < 3; ++j)
             {
                 int idx = faceIndices[face][i + j];
                 Vector3 v = cubeVerts[idx];
                 Vector2 uv = cubeUVs[idx];
 
+                // clip‐space
+                // Vector4 clip = MultiplyMatrixVector(mvp, (Vector4) { v.x, v.y, v.z, 1.0f });
                 Vector4 clip = TransformVertex4(v, mvp);
-                if (fabsf(clip.w) < 1e-1f) { skip = true; break; }
+                // if (fabsf(clip.w) < 0.1f) { skip = true; break; }
                 vs[j].clipPos = clip;
                 vs[j].invW = 1.0f / clip.w;
                 vs[j].uv = uv;
 
+                // view‐space worldPos
+                // Vector4 view4 = MultiplyMatrixVector(modelView, (Vector4) { v.x, v.y, v.z, 1.0f });
                 Vector4 view4 = TransformVertex4(v, modelView);
                 vs[j].worldPos = (Vector3){ view4.x, view4.y, view4.z };
             }
             if (skip) continue;
 
+            // backface
             Vector3 ptsVS[3] = { vs[0].worldPos, vs[1].worldPos, vs[2].worldPos };
             if (!IsTriangleVisible(ptsVS, camView)) continue;
 
-            VertexOut* tris;
-            int triCount;
-            static VertexOut temp[10];
-            if (pDat->enableClipping) {
-                triCount = ClipTriangleAgainstFrustum(vs, temp);
-                if (triCount == 0) continue;
-                tris = temp;
+            // check if any vertex is outside clip‐space
+            bool needClip = !IsTriangleInsideFrustum(ptsVS);
+            for (int j = 0; j < 3 && !needClip; j++) {
+                Vector4* clipPos = &vs[j].clipPos;
+                if (clipPos->x < -clipPos->w || clipPos->x > clipPos->w ||
+                    clipPos->y < -clipPos->w || clipPos->y > clipPos->w ||
+                    clipPos->z < -clipPos->w || clipPos->z > clipPos->w)
+                {
+                    needClip = true;
+                }
+            }
+
+            if (!pDat->enableClipping || !needClip) {
+                // just draw it
+                EmitTriangle(pDat, vs, texture, lightDir);
             }
             else {
-                tris = vs;
-                triCount = 3;
-            }
-
-            for (int t = 0; t < triCount; t += 3)
-            {
-                VertexOut* tri = &tris[t];
-                Vector3 normal = ComputeNormal(tri[0].worldPos, tri[1].worldPos, tri[2].worldPos);
-                float intensity = DotProduct(normal, lightDir);
-                if (intensity < 0.1f) intensity = 0.1f;
-
-                Vector3 screenPts[3];
-                float invWs[3];
-                Vector2 triUVs[3];
-
-                for (int j = 0; j < 3; ++j)
-                {
-                    Vector4 c = tri[j].clipPos;
-                    float invW = tri[j].invW;
-                    Vector3 ndc = { c.x * invW, c.y * invW, c.z * invW };
-                    screenPts[j].x = (ndc.x * 0.5f + 0.5f) * pDat->width;
-                    screenPts[j].y = (1.0f - (ndc.y * 0.5f + 0.5f)) * pDat->height;
-                    screenPts[j].z = ndc.z;
-                    invWs[j] = invW;
-                    triUVs[j] = tri[j].uv;
+                // clip polygon
+                int np = ClipTriangleAgainstFrustum(vs, clipPoly);
+                if (np < 3) continue;
+                // recompute invW for each
+                for (int i = 0; i < np; i++)
+                    clipPoly[i].invW = 1.0f / clipPoly[i].clipPos.w;
+                // fan into triangles
+                for (int i = 1; i + 1 < np; i++) {
+                    VertexOut fan[3] = {
+                      clipPoly[0],
+                      clipPoly[i],
+                      clipPoly[i + 1]
+                    };
+                    EmitTriangle(pDat, fan, texture, lightDir);
                 }
-
-                RasterizeTriangleTextured(
-                    pDat,
-                    screenPts,
-                    invWs,
-                    triUVs,
-                    texture,
-                    16,
-                    16,
-                    intensity
-                );
             }
         }
     }
@@ -1817,6 +1860,9 @@ void DrawTriangles(WindowData* pDat,
             tris = vs;
             triCount = 3;
         }
+
+        if (triCount % 3 != 0)
+            continue; // Safety: skip malformed output
 
         // d) For each output triangle (after clipping)
         for (int t = 0; t < triCount; t += 3)
@@ -2549,11 +2595,11 @@ void RenderVisibleChunks(WindowData* pDat, Matrix4x4 view)
                         if (visibleFaces == 0) continue;
 
                         // --- Frustum culling ---
-                        Vector4 center = { wx + 0.5f, wy + 0.5f, wz + 0.5f, 1.0f };
-                        Vector4 clip = MultiplyMatrixVector(pDat->projection, MultiplyMatrixVector(view, center));
-                        if (fabsf(clip.w) < 1e-1f) continue;
-                        float invW = 1.0f / clip.w;
-                        float cx = clip.x * invW, cy = clip.y * invW, cz = clip.z * invW;
+                        // Vector4 center = { wx + 0.5f, wy + 0.5f, wz + 0.5f, 1.0f };
+                        // Vector4 clip = MultiplyMatrixVector(pDat->projection, MultiplyMatrixVector(view, center));
+                        // //if (fabsf(clip.w) < 1e-6f) continue;
+                        // float invW = 1.0f / clip.w;
+                        // float cx = clip.x * invW, cy = clip.y * invW, cz = clip.z * invW;
 
                         // --- Transform and draw ---
                         Matrix4x4 S = ScalingMatrix(1.0f, 1.0f, 1.0f);
