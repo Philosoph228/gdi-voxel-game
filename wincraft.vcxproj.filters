@@ -18,12 +18,9 @@
     <ClCompile Include="main.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="perlin.c">
-      <Filter>Source Files</Filter>
-    </ClCompile>
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="jrnd.h">
+    <ClInclude Include="khash.h">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>

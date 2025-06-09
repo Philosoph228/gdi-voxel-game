@@ -6,12 +6,97 @@
 #include <float.h>
 #include <stdlib.h>
 #include <assert.h>
+#include <time.h>
+#include <stdint.h>
+#include "khash.h"
 
 #include "mathlib/mathlib.h"
 
+#define PERLIN_TABLE_SIZE 256
+
+static int permutations[PERLIN_TABLE_SIZE * 2];
+
+static void init_perlin_noise(int seed) {
+    for (int i = 0; i < PERLIN_TABLE_SIZE; i++) {
+        permutations[i] = i;
+    }
+
+    for (int i = PERLIN_TABLE_SIZE - 1; i > 0; i--) {
+        int j = seed % (i + 1);
+        int tmp = permutations[i];
+        permutations[i] = permutations[j];
+        permutations[j] = tmp;
+    }
+
+    // Repeat the permutation
+    for (int i = 0; i < PERLIN_TABLE_SIZE; i++) {
+        permutations[PERLIN_TABLE_SIZE + i] = permutations[i];
+    }
+}
+
+static double fade(double t) {
+    return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+}
+
+static double lerp(double t, double a, double b) {
+    return a + t * (b - a);
+}
+
+static double grad(int hash, double x, double y, double z) {
+    int h = hash & 15;
+    double u = h < 8 ? x : y;
+    double v = h < 4 ? y : (h == 12 || h == 14 ? x : z);
+    return ((h & 1) ? -u : u) + ((h & 2) ? -v : v);
+}
+
+uint64_t HashChunkCoord(int x, int z) {
+    uint64_t hx = (uint32_t)x;
+    uint64_t hz = (uint32_t)z;
+    return (hx * 73856093) ^ (hz * 19349663);
+}
+
+// Main noise function
+double perlin_noise(double x, double y, double z) {
+    int X = (int)floor(x) & 255;
+    int Y = (int)floor(y) & 255;
+    int Z = (int)floor(z) & 255;
+
+    x -= floor(x);
+    y -= floor(y);
+    z -= floor(z);
+
+    double u = fade(x);
+    double v = fade(y);
+    double w = fade(z);
+
+    int A = permutations[X] + Y;
+    int AA = permutations[A] + Z;
+    int AB = permutations[A + 1] + Z;
+    int B = permutations[X + 1] + Y;
+    int BA = permutations[B] + Z;
+    int BB = permutations[B + 1] + Z;
+
+    return lerp(w,
+        lerp(v,
+            lerp(u,
+                grad(permutations[AA], x, y, z),
+                grad(permutations[BA], x - 1, y, z)),
+            lerp(u,
+                grad(permutations[AB], x, y - 1, z),
+                grad(permutations[BB], x - 1, y - 1, z))),
+        lerp(v,
+            lerp(u,
+                grad(permutations[AA + 1], x, y, z - 1),
+                grad(permutations[BA + 1], x - 1, y, z - 1)),
+            lerp(u,
+                grad(permutations[AB + 1], x, y - 1, z - 1),
+                grad(permutations[BB + 1], x - 1, y - 1, z - 1))));
+}
+
+
 // Константы окна и параметры куба
-#define WIDTH 1280
-#define HEIGHT 720
+#define WIDTH 854
+#define HEIGHT 480
 
 BOOL g_debugBreak = FALSE;
 
@@ -39,17 +124,18 @@ typedef struct {
 
 #define CHUNK_INDEX(x, y, z) ((x) + (z) * CHUNK_SIZE_HORIZ + (y) * CHUNK_SIZE_HORIZ * CHUNK_SIZE_HORIZ)
 
-typedef struct {
+typedef struct Chunk {
     Block blocks[CHUNK_SIZE_HORIZ * CHUNK_SIZE_VERT * CHUNK_SIZE_HORIZ];
     BOOL dirty;
     int worldX;
     int worldY;
     int worldZ;
-} Chunk;
+} Chunk, * PChunk;
+
+KHASH_MAP_INIT_INT64(chunks_u64, PChunk)
 
 typedef struct {
-    Chunk* chunks;
-    size_t nChunks;
+    khash_t(chunks_u64)* chunks;
     Block* oldBlocks;
 } World;
 
@@ -78,6 +164,7 @@ typedef struct _WindowData {
     Vector4 light;
     bool enableClipping;
     bool enableWireframe;
+    bool advancedFaceCulling;
     bool flying;
     bool skipNextMouseDelta;
     BYTE placeBlockId;
@@ -92,6 +179,8 @@ typedef struct _WindowData {
     float cameraFootY;       // Camera's foot position
     float verticalVelocity;  // Y-axis velocity (for jump/gravity)
     BOOL  isOnGround;        // Is camera touching ground
+
+    BOOL localCacheReady;
 } WindowData;
 
 
@@ -112,8 +201,19 @@ enum BlockId {
     BLOCK_BRICKS,
     BLOCK_MOSSY_COBBLESTONE,
     BLOCK_OBSIDIAN,
+    BLOCK_GRASS_SIDE,
+    BLOCK_GLASS,
+    BLOCK_LEAVES,
+    BLOCK_LOG,
+    BLOCK_LOG_TOP,
+    BLOCK_GRASS_SIDE_OVERLAY,
     BLOCK_COUNT
 };
+
+__forceinline BOOL Block_IsTransparent(enum BlockId blockId)
+{
+    return blockId == BLOCK_AIR || blockId == BLOCK_GLASS || blockId == BLOCK_LEAVES;
+}
 
 static float angleX = 0.0f;
 static float angleY = 0.0f;
@@ -166,7 +266,8 @@ void DrawCube(WindowData* pDat,
     Matrix4x4   view,           // world-to-view tranform
     Matrix4x4   projection,     // view-to-clip (perspective)
     BYTE* texture,
-    int visibleFaces);
+    int visibleFaces,
+    Vector3 worldPos);
 void DrawTriangles(WindowData* pDat, Matrix4x4 model, Matrix4x4 view, Matrix4x4 projection, BYTE* texture);
 #endif
 
@@ -186,12 +287,13 @@ void InitWorld(World* world);
 Chunk* World_GetChunkAt(World* world, int cx, int cz);
 bool LocalCache_IsAABBBlocked(Chunk* renderChunks[3][3], Vector3 min, Vector3 max);
 bool World_IsAABBBlocked(World* world, Vector3 min, Vector3 max);
-
+Block* LocalCache_GetBlock(WindowData* pDat, int wx, int wy, int wz);
 bool World_BlockSolidAt(World* world, int x, int y, int z);
 void RenderVisibleChunks(WindowData* pDat, Matrix4x4 view);
 void RenderWorld(WindowData* pDat, Matrix4x4 view);
 Block* Chunk_GetBlock(Chunk* chunk, int x, int y, int z);
 Block* World_GetBlockAt(World* world, int x, int y, int z);
+void RegenerateCurrentChunk(WindowData* pDat);
 void World_InitFlatGround(World* world, Block groundBlock);
 void World_AddChunk(World* world, int chunkX, int chunkZ);
 void EnsureChunksAroundCamera(World* world, Vector3 cameraPos);
@@ -222,6 +324,11 @@ int main()
 
  // WinMain
 int APIENTRY wWinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE hPrevInstance, _In_ PWSTR pCmdLine, _In_ int nCmdShow) {
+    
+    srand(65535);
+
+    init_perlin_noise(65535);
+
     RegisterSpinCubeClass(hInstance);
 
     RECT rcWindow = { 0 };
@@ -285,7 +392,7 @@ BYTE* LoadBMP(const char* filename, int* width, int* height) {
     BITMAPFILEHEADER fileHeader;
     fread(&fileHeader, sizeof(BITMAPFILEHEADER), 1, file);
 
-    if (fileHeader.bfType != 0x4D42) { // 'BM'
+    if (fileHeader.bfType != 0x4D42) {
         printf("Not a BMP file: %s\n", filename);
         fclose(file);
         return NULL;
@@ -294,29 +401,58 @@ BYTE* LoadBMP(const char* filename, int* width, int* height) {
     BITMAPINFOHEADER infoHeader;
     fread(&infoHeader, sizeof(BITMAPINFOHEADER), 1, file);
 
-    if (infoHeader.biBitCount != 24 || infoHeader.biCompression != BI_RGB) {
-        printf("Only uncompressed 24-bit BMPs are supported: %s\n", filename);
+    if (infoHeader.biCompression != BI_RGB) {
+        printf("Only uncompressed BMPs supported: %s\n", filename);
         fclose(file);
         return NULL;
     }
 
     *width = infoHeader.biWidth;
     *height = abs(infoHeader.biHeight);
+    int isTopDown = true;// infoHeader.biHeight < 0;
 
-    int rowSize = ((*width * 3 + 3) & ~3);  // 4-byte aligned rows
-    int dataSize = rowSize * *height;
+    int bpp = infoHeader.biBitCount;
+    if (bpp != 24 && bpp != 32) {
+        printf("Only 24-bit and 32-bit BMPs are supported: %s\n", filename);
+        fclose(file);
+        return NULL;
+    }
 
-    BYTE* data = (BYTE*)malloc(dataSize);
-    if (!data) {
+    int rowSizeIn = ((*width * bpp + 31) / 32) * 4;  // padded input row size
+    int dataSizeIn = rowSizeIn * *height;
+
+    BYTE* dataIn = (BYTE*)malloc(dataSizeIn);
+    if (!dataIn) {
         fclose(file);
         return NULL;
     }
 
     fseek(file, fileHeader.bfOffBits, SEEK_SET);
-    fread(data, 1, dataSize, file);
+    fread(dataIn, 1, dataSizeIn, file);
     fclose(file);
 
-    return data;
+    // Allocate 32bpp output buffer
+    BYTE* dataOut = (BYTE*)malloc((*width) * (*height) * 4);
+    if (!dataOut) {
+        free(dataIn);
+        return NULL;
+    }
+
+    for (int y = 0; y < *height; ++y) {
+        int srcY = isTopDown ? y : (*height - 1 - y);
+        BYTE* src = dataIn + srcY * rowSizeIn;
+        BYTE* dst = dataOut + y * (*width) * 4;
+
+        for (int x = 0; x < *width; ++x) {
+            dst[x * 4 + 0] = src[x * (bpp / 8) + 0]; // B
+            dst[x * 4 + 1] = src[x * (bpp / 8) + 1]; // G
+            dst[x * 4 + 2] = src[x * (bpp / 8) + 2]; // R
+            dst[x * 4 + 3] = (bpp == 32) ? src[x * 4 + 3] : 255; // A (set 255 if 24-bit)
+        }
+    }
+
+    free(dataIn);
+    return dataOut;
 }
 
 #pragma push(pack, 1)
@@ -371,56 +507,66 @@ void LoadSettings(WindowData* pDat)
 void LoadWorld(World* world)
 {
     FILE* fp = fopen("world.dat", "rb");
-    if (!fp)
-        return;
-    
-    // Clear any previous chunks
+    if (!fp) return;
+
+    // Free existing hash map
     if (world->chunks) {
-        free(world->chunks);
-        world->chunks = NULL;
-        world->nChunks = 0;
+        for (khiter_t k = kh_begin(world->chunks); k != kh_end(world->chunks); ++k) {
+            if (kh_exist(world->chunks, k)) {
+                Chunk* chunk = kh_value(world->chunks, k);
+                free(chunk);
+            }
+        }
+        kh_destroy(chunks_u64, world->chunks);
     }
-    
+
+    world->chunks = kh_init(chunks_u64);
+
     // Read number of chunks
     size_t count = 0;
     fread(&count, sizeof(size_t), 1, fp);
-    world->nChunks = count;
-    
-    // Allocate chunk array
-    world->chunks = (Chunk*)calloc(count, sizeof(Chunk));
-    if (!world->chunks) {
-        fclose(fp);
-        return;
-    }
-    
-    // Read each chunk
+
+    // Load each chunk into the hash map
     for (size_t i = 0; i < count; ++i) {
-        Chunk* chunk = &world->chunks[i];
+        Chunk* chunk = (Chunk*)calloc(1, sizeof(Chunk));
         fread(&chunk->worldX, sizeof(int), 1, fp);
         fread(&chunk->worldY, sizeof(int), 1, fp);
         fread(&chunk->worldZ, sizeof(int), 1, fp);
-        fread(chunk->blocks, sizeof(Block), CHUNK_SIZE_HORIZ * CHUNK_SIZE_VERT * CHUNK_SIZE_HORIZ, fp);
+        fread(chunk->blocks, sizeof(Block), CHUNK_SIZE_HORIZ * CHUNK_SIZE_HORIZ * CHUNK_SIZE_VERT, fp);
+
+        uint64_t key = HashChunkCoord(chunk->worldX, chunk->worldZ);
+        int ret;
+        khiter_t k = kh_put(chunks_u64, world->chunks, key, &ret);
+        kh_value(world->chunks, k) = chunk;
     }
-    
+
     fclose(fp);
 }
 
 void SaveWorld(World* world)
 {
+    if (!world || !world->chunks) return;
+
     FILE* fp = fopen("world.dat", "wb");
-    if (!fp || !world || !world->chunks)
-        return;
+    if (!fp) return;
 
-    // Write chunk metadata: count of chunks
-    fwrite(&world->nChunks, sizeof(size_t), 1, fp);
+    // Count valid entries
+    size_t count = 0;
+    for (khiter_t k = kh_begin(world->chunks); k != kh_end(world->chunks); ++k) {
+        if (kh_exist(world->chunks, k)) count++;
+    }
 
-    // Save each chunk's position and block data
-    for (size_t i = 0; i < world->nChunks; ++i) {
-        Chunk* chunk = &world->chunks[i];
+    fwrite(&count, sizeof(size_t), 1, fp);
+
+    // Write each chunk
+    for (khiter_t k = kh_begin(world->chunks); k != kh_end(world->chunks); ++k) {
+        if (!kh_exist(world->chunks, k)) continue;
+
+        Chunk* chunk = kh_value(world->chunks, k);
         fwrite(&chunk->worldX, sizeof(int), 1, fp);
         fwrite(&chunk->worldY, sizeof(int), 1, fp);
         fwrite(&chunk->worldZ, sizeof(int), 1, fp);
-        fwrite(chunk->blocks, sizeof(Block), CHUNK_SIZE_HORIZ * CHUNK_SIZE_VERT * CHUNK_SIZE_HORIZ, fp);
+        fwrite(chunk->blocks, sizeof(Block), CHUNK_SIZE_HORIZ * CHUNK_SIZE_HORIZ * CHUNK_SIZE_VERT, fp);
     }
 
     fclose(fp);
@@ -529,6 +675,12 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             pDat->textures[BLOCK_BRICKS]                = LoadBMP("textures/bricks.bmp", &w, &h);
             pDat->textures[BLOCK_MOSSY_COBBLESTONE]     = LoadBMP("textures/mossy_cobblestone.bmp", &w, &h);
             pDat->textures[BLOCK_OBSIDIAN]              = LoadBMP("textures/obsidian.bmp", &w, &h);
+            pDat->textures[BLOCK_GRASS_SIDE]            = LoadBMP("textures/grass_block_side.bmp", &w, &h);
+            pDat->textures[BLOCK_GLASS]                 = LoadBMP("textures/glass.bmp", &w, &h);
+            pDat->textures[BLOCK_LEAVES]                = LoadBMP("textures/leaves.bmp", &w, &h);
+            pDat->textures[BLOCK_LOG]                   = LoadBMP("textures/oak_log.bmp", &w, &h);
+            pDat->textures[BLOCK_LOG_TOP]               = LoadBMP("textures/oak_log_top.bmp", &w, &h);
+            pDat->textures[BLOCK_GRASS_SIDE_OVERLAY]    = LoadBMP("textures/grass_block_side_overlay.bmp", &w, &h);
         }
 
 
@@ -563,6 +715,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         pDat->skipNextMouseDelta = false;
         pDat->object = LoadOBJ("cube.obj");
         pDat->enableWireframe = false;
+        pDat->enableClipping = true;
 
         // InitWorld(&pDat->world);
         LoadWorld(&pDat->world);
@@ -601,7 +754,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         {
             Vector3 hitBlock, normal;
             Block* block = NULL;
-            if (RaycastBlock(&pDat->world, pDat->cameraPos, pDat->forward, 10.0f, &hitBlock, &normal, &block)) {
+
+            Vector3 headPos = pDat->cameraPos;
+            headPos.y += 1.0f;
+            if (RaycastBlock(&pDat->world, headPos, pDat->forward, 10.0f, &hitBlock, &normal, &block)) {
                 printf("Hit block at (%.1f, %.1f, %.1f)\n", hitBlock.x, hitBlock.y, hitBlock.z);
 
                 // Example: highlight it or remove it
@@ -646,9 +802,12 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
     case WM_MBUTTONDOWN:
     {
+
         Vector3 hitBlock, normal;
         Block* block = NULL;
-        if (RaycastBlock(&pDat->world, pDat->cameraPos, pDat->forward, 10.0f, &hitBlock, &normal, &block))
+        Vector3 headPos = pDat->cameraPos;
+        headPos.y += 1.0f;
+        if (RaycastBlock(&pDat->world, headPos, pDat->forward, 10.0f, &hitBlock, &normal, &block))
         {
             if (block && block->blockId != BLOCK_AIR)
             {
@@ -667,7 +826,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         Vector3 hitBlock, normal;
         Block* hit = NULL;
 
-        if (RaycastBlock(&pDat->world, pDat->cameraPos, pDat->forward, 10.0f, &hitBlock, &normal, &hit)) {
+        Vector3 headPos = pDat->cameraPos;
+        headPos.y += 1.0f;
+        if (RaycastBlock(&pDat->world, headPos, pDat->forward, 10.0f, &hitBlock, &normal, &hit)) {
 
             // Calculate new block position on the face hit
             int nx = (int)(hitBlock.x + normal.x);
@@ -782,6 +943,12 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         case 'C':
             pDat->enableClipping = !pDat->enableClipping;
             break;
+        case 'R':
+            RegenerateCurrentChunk(pDat);
+            break;
+        case 'G':
+            pDat->advancedFaceCulling = !pDat->advancedFaceCulling;
+            break;
         }
 
         InvalidateRect(hwnd, NULL, FALSE); // redraw with updated camera
@@ -858,20 +1025,23 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
            -sinf(pDat->yaw)
         };
 
+        Vector3 headPos = pDat->cameraPos;
+        headPos.y += 1.0f;
+
         Vector3 target = {
-            pDat->cameraPos.x + pDat->forward.x,
-            pDat->cameraPos.y + pDat->forward.y,
-            pDat->cameraPos.z + pDat->forward.z
+            headPos.x + pDat->forward.x,
+            headPos.y + pDat->forward.y,
+            headPos.z + pDat->forward.z
         };
         Vector3 up = { 0.0f, 1.0f, 0.0f };
-        Matrix4x4 view = LookAt(pDat->cameraPos, target, up);
+        Matrix4x4 view = LookAt(headPos, target, up);
 
         RenderVisibleChunks(pDat, view);
 
         {
             Vector3 hitBlock, normal;
             Block* block = NULL;
-            if (RaycastBlock(&pDat->world, pDat->cameraPos, pDat->forward, 10.0f, &hitBlock, &normal, &block)) {
+            if (RaycastBlock(&pDat->world, headPos, pDat->forward, 10.0f, &hitBlock, &normal, &block)) {
 
                 float x = hitBlock.x;
                 float y = hitBlock.y;
@@ -939,14 +1109,18 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
 
             ClearZBuffer(pDat);
+            Block placeBlock = {0};
+            placeBlock.blockId = pDat->placeBlockId;
+
             // === 4. Draw the selected block in HUD ===
             DrawCube(
                 pDat,
                 hudModel,
                 view,
                 projection,
-                pDat->textures[pDat->placeBlockId],
-                0xFFFFFFFF // show 3–5 faces: tweak if needed
+                &placeBlock,
+                0xFFFFFFFF, // show 3–5 faces: tweak if needed
+                (Vector3) { 0 }
             );
         }
 
@@ -1542,7 +1716,7 @@ void RasterizeTriangleTextured(
                     // Skip
                 }
                 else {
-                    pDat->zBuffer[idx] = ndcZ;
+                    // pDat->zBuffer[idx] = ndcZ;
 
                     // Perspective correct interpolation of UV
                     // Calculate interpolated 1/w
@@ -1569,25 +1743,40 @@ void RasterizeTriangleTextured(
                     if (v < 0) v = 0;
                     if (v > 1) v = 1;
 
-                    // Sample texture (assuming 24bpp BGR, row aligned to 4 bytes)
                     int texX = (int)(u * (texWidth - 1));
                     int texY = (int)((1.0f - v) * (texHeight - 1)); // flip V
 
-                    int rowBytes = ((texWidth * 3 + 3) & ~3);
-                    BYTE* texel = &texture[texY * rowBytes + texX * 3];
+                    BYTE* texel = &texture[(texY * texWidth + texX) * 4]; // BGRA
 
                     float scaledIntensity = 128.0f + (intesity * 127.0f);
-                    
+                    float scale = scaledIntensity / 255.0f;
+
+                    BYTE r = (BYTE)(texel[2] * scale);
+                    BYTE g = (BYTE)(texel[1] * scale);
+                    BYTE b = (BYTE)(texel[0] * scale);
+                    BYTE a = texel[3];  // Alpha channel
+
+                    float alpha = a / 255.0f;
+                    //if (a == 0) continue;
+
+
+
                     unsigned char* dst = (unsigned char*)pDat->pPixels + idx * 4;
 
-                    float scale = scaledIntensity / 255.0f;
-                    BYTE r = texel[2] * scale;
-                    BYTE g = texel[1] * scale;
-                    BYTE b = texel[0] * scale;
-                    dst[2] = r > 255 ? 255 : r;
-                    dst[1] = g > 255 ? 255 : g;
-                    dst[0] = b > 255 ? 255 : b;
-                    dst[3] = 255;
+                    BYTE dstB = dst[0];
+                    BYTE dstG = dst[1];
+                    BYTE dstR = dst[2];
+
+                    // Alpha blending: src * alpha + dst * (1 - alpha)
+                    dst[0] = (BYTE)(b * alpha + dstB * (1.0f - alpha));
+                    dst[1] = (BYTE)(g * alpha + dstG * (1.0f - alpha));
+                    dst[2] = (BYTE)(r * alpha + dstR * (1.0f - alpha));
+                    dst[3] = 255; // opaque output
+
+                    if (alpha >= 1.0f) {
+                        // Fully opaque
+                        pDat->zBuffer[idx] = ndcZ;
+                    }
                 }
             }
 
@@ -1653,21 +1842,68 @@ static void EmitTriangle(WindowData* pDat, VertexOut tri[3], BYTE* texture, Vect
     }
 }
 
+void HSVtoRGB(float h, float s, float v, BYTE* outR, BYTE* outG, BYTE* outB)
+{
+    float r, g, b;
+    int i = (int)(h * 6.0f);
+    float f = h * 6.0f - i;
+    float p = v * (1.0f - s);
+    float q = v * (1.0f - f * s);
+    float t = v * (1.0f - (1.0f - f) * s);
 
+    switch (i % 6) {
+    case 0: r = v, g = t, b = p; break;
+    case 1: r = q, g = v, b = p; break;
+    case 2: r = p, g = v, b = t; break;
+    case 3: r = p, g = q, b = v; break;
+    case 4: r = t, g = p, b = v; break;
+    case 5: r = v, g = p, b = q; break;
+    }
+
+    *outR = (BYTE)(r * 255.0f);
+    *outG = (BYTE)(g * 255.0f);
+    *outB = (BYTE)(b * 255.0f);
+}
+
+BYTE* BlendFoliageTexture(BYTE* pSource, Vector3 worldPos)
+{
+    BYTE* pColoredTexture = (BYTE*)malloc(16 * 16 * 4);
+    if (!pColoredTexture) return;
+
+    float noise = (float)perlin_noise(worldPos.x * 0.01, worldPos.y * 0.01f, worldPos.z * 0.01f) * 5.0f;
+    float hue = fmodf((noise + 1.0f) * 0.5f, 1.0f);
+    if (hue < 0.0f) hue += 1.0f;
+
+    BYTE rHue, gHue, bHue;
+    HSVtoRGB(hue, 1.0f, 1.0f, &rHue, &gHue, &bHue);
+
+    for (int i = 0; i < 16 * 16; ++i) {
+        BYTE* src = &pSource[i * 4];
+        BYTE* dst = &pColoredTexture[i * 4];
+
+        dst[0] = (BYTE)((src[0] * bHue) / 255);  // Blue
+        dst[1] = (BYTE)((src[1] * gHue) / 255);  // Green
+        dst[2] = (BYTE)((src[2] * rHue) / 255);  // Red
+        dst[3] = src[3];                         // Alpha
+    }
+
+    return pColoredTexture;
+}
 
 void DrawCube(WindowData* pDat,
     Matrix4x4   model,          // model-to-world transform
     Matrix4x4   view,           // world-to-view tranform
     Matrix4x4   projection,     // view-to-clip (perspective)
-    BYTE* texture,
-    int visibleFaces)
+    Block* block,
+    int visibleFaces,
+    Vector3 worldPos)
 {
     // 1) build MVP
     Matrix4x4 modelView = MatrixMultiply(view, model);
     Matrix4x4 mvp = MatrixMultiply(projection, modelView);
 
     // 2) camera in view space for backface culling
-    Vector4 camWorld4 = { pDat->cameraPos.x, pDat->cameraPos.y, pDat->cameraPos.z, 1.0f };
+    Vector4 camWorld4 = { pDat->cameraPos.x, pDat->cameraPos.y + 1.0f, pDat->cameraPos.z, 1.0f };
     Vector4 camView4 = MultiplyMatrixVector(view, camWorld4);
     Vector3 camView = { camView4.x / camView4.w,
                             camView4.y / camView4.w,
@@ -1708,11 +1944,64 @@ void DrawCube(WindowData* pDat,
     // temporary for clipping
     VertexOut clipPoly[16];
 
+    BYTE* pTexture = NULL;
+    BYTE* pColoredTexture = NULL;
+    BYTE* pGrassSideTexture = NULL;
+    BOOL bFreeLater = FALSE;
+
+    pTexture = pDat->textures[block->blockId];
+
+    if (block->blockId == BLOCK_LEAVES || block->blockId == BLOCK_GRASS)
+    {
+        bFreeLater = TRUE;
+        pColoredTexture = BlendFoliageTexture(pDat->textures[block->blockId], worldPos);
+        pTexture = pColoredTexture;
+
+        if (block->blockId == BLOCK_GRASS)
+        {
+            BYTE* pOriginal = pDat->textures[BLOCK_DIRT];
+            BYTE* pOverlay = BlendFoliageTexture(pDat->textures[BLOCK_GRASS_SIDE_OVERLAY], worldPos);
+            
+
+            pGrassSideTexture = (BYTE*)malloc(16 * 16 * 4);
+            if (!pGrassSideTexture) {
+                free(pOverlay);
+                return;
+            }
+
+            for (int i = 0; i < 16 * 16; ++i) {
+                BYTE* orig = &pOriginal[i * 4];   // BGRA
+                BYTE* over = &pOverlay[i * 4];
+                BYTE* dst = &pGrassSideTexture[i * 4];
+
+                float alpha = over[3] / 255.0f;
+
+                dst[0] = (BYTE)(over[0] * alpha + orig[0] * (1.0f - alpha)); // Blue
+                dst[1] = (BYTE)(over[1] * alpha + orig[1] * (1.0f - alpha)); // Green
+                dst[2] = (BYTE)(over[2] * alpha + orig[2] * (1.0f - alpha)); // Red
+                dst[3] = 255; // Fully opaque result
+            }
+
+            free(pOverlay);
+        }
+    }
+
     // for each visible face
     for (int face = 0; face < 6; ++face)
     {
         // if (!(visibleFaces & (1 << iCubeFace))) continue;
         if ((visibleFaces & (1 << face)) == 0) continue;
+
+        
+        if (block->blockId == BLOCK_GRASS)
+        {
+            if (face == 2)       // +Y (Top)
+                pTexture = pColoredTexture;
+            else if (face == 3)  // -Y (Bottom)
+                pTexture = pDat->textures[BLOCK_DIRT];
+            else                 // Sides
+                pTexture = pGrassSideTexture;
+        }
 
         // two triangles per face
         for (int i = 0; i < 6; i += 3)
@@ -1760,7 +2049,7 @@ void DrawCube(WindowData* pDat,
 
             if (!pDat->enableClipping || !needClip) {
                 // just draw it
-                EmitTriangle(pDat, vs, texture, lightDir);
+                EmitTriangle(pDat, vs, pTexture, lightDir);
             }
             else {
                 // clip polygon
@@ -1776,10 +2065,22 @@ void DrawCube(WindowData* pDat,
                       clipPoly[i],
                       clipPoly[i + 1]
                     };
-                    EmitTriangle(pDat, fan, texture, lightDir);
+                    EmitTriangle(pDat, fan, pTexture, lightDir);
                 }
             }
         }
+    }
+
+    if (bFreeLater == TRUE)
+    {
+        free(pColoredTexture);
+        bFreeLater = FALSE;
+    }
+
+    if (pGrassSideTexture != NULL)
+    {
+        free(pGrassSideTexture);
+        pGrassSideTexture = NULL;
     }
 }
 
@@ -2190,7 +2491,7 @@ void DrawTriangles(WindowData* pDat,
 void ResolveCollision(WindowData* pDat, Vector3* currentPos, Vector3* nextPos, BOOL* outIsOnGround)
 {
     const float width = 0.3f;
-    const float height = 3.0f;
+    const float height = 1.5f;
     const float hh = height * 0.5f;
 
     *outIsOnGround = FALSE;
@@ -2308,6 +2609,7 @@ void UpdatePhysics(WindowData* pDat, float deltaTime)
     int camChunkZ = (int)floorf(pDat->cameraPos.z / CHUNK_SIZE_HORIZ);
 
     if (camChunkX != pDat->cachedChunkX || camChunkZ != pDat->cachedChunkZ) {
+        pDat->localCacheReady = true;
         pDat->cachedChunkX = camChunkX;
         pDat->cachedChunkZ = camChunkZ;
 
@@ -2387,12 +2689,123 @@ bool RaycastBlock(
 }
 
 Chunk* World_GetChunkAt(World* world, int cx, int cz) {
-    for (size_t i = 0; i < world->nChunks; ++i) {
-        Chunk* chunk = &world->chunks[i];
-        if (chunk->worldX == cx && chunk->worldZ == cz)
-            return chunk;
+    if (!world || !world->chunks) return NULL;
+
+    uint64_t key = HashChunkCoord(cx, cz);
+    khiter_t k = kh_get(chunks_u64, world->chunks, key);
+    if (k != kh_end(world->chunks)) {
+        return kh_value(world->chunks, k);
     }
+
     return NULL; // not found
+}
+
+void CarveCaves(Chunk* chunk)
+{
+    float scale = 0.05f;       // Controls cave frequency
+    float threshold = 0.5f;    // Threshold to carve out air
+    int worldX, worldY, worldZ;
+
+    for (int y = 0; y < CHUNK_SIZE_VERT; ++y) {
+        for (int z = 0; z < CHUNK_SIZE_HORIZ; ++z) {
+            for (int x = 0; x < CHUNK_SIZE_HORIZ; ++x) {
+                int index = CHUNK_INDEX(x, y, z);
+                Block* block = &chunk->blocks[index];
+
+                worldX = chunk->worldX * CHUNK_SIZE_HORIZ + x;
+                worldY = chunk->worldY * CHUNK_SIZE_VERT + y;
+                worldZ = chunk->worldZ * CHUNK_SIZE_HORIZ + z;
+
+                if (worldY < 4 || worldY > 64)
+                    continue; // Avoid carving caves too shallow or too deep
+
+                float n = perlin_noise(worldX * scale, worldY * scale, worldZ * scale);
+
+                if (n > threshold) {
+                    if (block->blockId == BLOCK_STONE || block->blockId == BLOCK_DIRT)
+                        block->blockId = BLOCK_AIR;
+                }
+            }
+        }
+    }
+
+    chunk->dirty = TRUE;
+}
+
+void GenerateChunkTerrain(Chunk* chunk)
+{
+
+    chunk->dirty = TRUE;
+    float frequency = 0.05f;   // controls "smoothness"
+    float amplitude = 12.0f;   // max terrain variation
+    int baseHeight = 32;
+
+    for (int z = 0; z < CHUNK_SIZE_HORIZ; ++z) {
+        for (int x = 0; x < CHUNK_SIZE_HORIZ; ++x) {
+            // World-space coordinates
+            int worldX = chunk->worldX * CHUNK_SIZE_HORIZ + x;
+            int worldZ = chunk->worldZ * CHUNK_SIZE_HORIZ + z;
+
+            // Sample noise
+            float noise = perlin_noise((float)worldX * frequency, 0.0f, (float)worldZ * frequency);
+            int height = baseHeight + (int)(noise * amplitude);
+
+            // Clamp height
+            if (height < 1) height = 1;
+            if (height >= CHUNK_SIZE_VERT) height = CHUNK_SIZE_VERT - 1;
+
+            // Fill blocks
+            for (int y = 0; y < CHUNK_SIZE_VERT; ++y) {
+                int index = CHUNK_INDEX(x, y, z);
+                Block* block = &chunk->blocks[index];
+
+                if (y < height - 4)
+                    block->blockId = BLOCK_STONE;
+                else if (y < height - 1)
+                    block->blockId = BLOCK_DIRT;
+                else if (y == height - 1)
+                    block->blockId = BLOCK_GRASS;
+                else
+                    block->blockId = BLOCK_AIR;
+            }
+            // Randomly try to place a tree on this grass block
+            if (rand() % 25 == 0 && height + 5 < CHUNK_SIZE_VERT) {
+                // Place trunk (4 blocks high)
+                for (int t = 0; t < 4; ++t) {
+                    int y = height + t;
+                    int idx = CHUNK_INDEX(x, y, z);
+                    chunk->blocks[idx].blockId = BLOCK_LOG;
+                }
+
+                // Place leaves in a cube around top of trunk
+                int topY = height + 4;
+                for (int dy = -2; dy <= 2; ++dy) {
+                    for (int dz = -2; dz <= 2; ++dz) {
+                        for (int dx = -2; dx <= 2; ++dx) {
+                            int lx = x + dx;
+                            int ly = topY + dy;
+                            int lz = z + dz;
+
+                            if (lx < 0 || lx >= CHUNK_SIZE_HORIZ ||
+                                ly < 0 || ly >= CHUNK_SIZE_VERT ||
+                                lz < 0 || lz >= CHUNK_SIZE_HORIZ)
+                                continue;
+
+                            // Skip corners for a rounder shape
+                            if (abs(dx) == 2 && abs(dz) == 2)
+                                continue;
+
+                            int lid = CHUNK_INDEX(lx, ly, lz);
+                            if (chunk->blocks[lid].blockId == BLOCK_AIR)
+                                chunk->blocks[lid].blockId = BLOCK_LEAVES;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    CarveCaves(chunk);
 }
 
 void GenerateChunk(Chunk* chunk)
@@ -2424,19 +2837,35 @@ void GenerateChunk(Chunk* chunk)
 
 void InitWorld(World* world)
 {
-    world->nChunks = 8 * 8;
-    world->chunks = (Chunk*)calloc(world->nChunks, sizeof(Chunk));
+    world->chunks = kh_init(chunks_u64);  // initialize the hash table
     if (!world->chunks) return;
 
-    size_t i = 0;
-    for (int cz = 0; cz < 8; ++cz) {
-        for (int cx = 0; cx < 8; ++cx) {
-            Chunk* chunk = &world->chunks[i++];
+    const int sizeX = 8;
+    const int sizeZ = 8;
+
+    for (int cz = 0; cz < sizeZ; ++cz) {
+        for (int cx = 0; cx < sizeX; ++cx) {
+            // Allocate new chunk
+            Chunk* chunk = (Chunk*)calloc(1, sizeof(Chunk));
+            if (!chunk) continue;
+
             chunk->worldX = cx;
-            chunk->worldY = 0; // always 0 since no vertical stack
+            chunk->worldY = 0;
             chunk->worldZ = cz;
             chunk->dirty = TRUE;
-            GenerateChunk(chunk); // Fill with terrain or pattern
+
+            GenerateChunkTerrain(chunk);  // Fill with content
+
+            // Insert into hash map
+            uint64_t key = HashChunkCoord(cz, cz);
+            int ret;
+            khiter_t k = kh_put(chunks_u64, world->chunks, key, &ret);
+            if (ret >= 0) {
+                kh_value(world->chunks, k) = chunk;
+            }
+            else {
+                free(chunk); // insertion failed, cleanup
+            }
         }
     }
 
@@ -2521,22 +2950,18 @@ bool World_BlockSolidAt(World* world, int x, int y, int z)
     return block && block->blockId != BLOCK_AIR;
 }
 
-Block* LocalCache_GetBlock(Chunk* renderChunks[3][3], int wx, int wy, int wz)
+Block* LocalCache_GetBlock(WindowData* pDat, int wx, int wy, int wz)
 {
-    if (wy < 0 || wy >= CHUNK_SIZE_VERT)
+    if (!pDat || wy < 0 || wy >= CHUNK_SIZE_VERT)
         return NULL;
 
     // Central chunk world pos
-    int centerChunkX = renderChunks[1][1] ? renderChunks[1][1]->worldX : 0;
-    int centerChunkZ = renderChunks[1][1] ? renderChunks[1][1]->worldZ : 0;
+    int centerChunkX = pDat->renderChunks[1][1] ? pDat->renderChunks[1][1]->worldX : 0;
+    int centerChunkZ = pDat->renderChunks[1][1] ? pDat->renderChunks[1][1]->worldZ : 0;
 
-    // World to chunk
-    int chunkX = wx / CHUNK_SIZE_HORIZ;
-    int chunkZ = wz / CHUNK_SIZE_HORIZ;
-
-    // Handle negatives (floor division)
-    if (wx < 0 && wx % CHUNK_SIZE_HORIZ != 0) chunkX -= 1;
-    if (wz < 0 && wz % CHUNK_SIZE_HORIZ != 0) chunkZ -= 1;
+    // Proper floor division
+    int chunkX = FloorDiv(wx, CHUNK_SIZE_HORIZ);
+    int chunkZ = FloorDiv(wz, CHUNK_SIZE_HORIZ);
 
     int relChunkX = chunkX - centerChunkX + 1;
     int relChunkZ = chunkZ - centerChunkZ + 1;
@@ -2544,7 +2969,7 @@ Block* LocalCache_GetBlock(Chunk* renderChunks[3][3], int wx, int wy, int wz)
     if (relChunkX < 0 || relChunkX >= 3 || relChunkZ < 0 || relChunkZ >= 3)
         return NULL;
 
-    Chunk* chunk = renderChunks[relChunkZ][relChunkX];
+    Chunk* chunk = pDat->renderChunks[relChunkZ][relChunkX];
     if (!chunk) return NULL;
 
     int localX = wx - chunk->worldX * CHUNK_SIZE_HORIZ;
@@ -2554,12 +2979,12 @@ Block* LocalCache_GetBlock(Chunk* renderChunks[3][3], int wx, int wy, int wz)
         localZ < 0 || localZ >= CHUNK_SIZE_HORIZ)
         return NULL;
 
-    return &chunk->blocks[wy * CHUNK_SIZE_HORIZ * CHUNK_SIZE_HORIZ + localZ * CHUNK_SIZE_HORIZ + localX];
+    return Chunk_GetBlock(chunk, localX, wy, localZ);
 }
 
-bool LocalCache_BlockSolid(Chunk* renderChunks[3][3], int wx, int wy, int wz)
+bool LocalCache_BlockSolid(WindowData* pDat, int wx, int wy, int wz)
 {
-    Block* block = LocalCache_GetBlock(renderChunks, wx, wy, wz);
+    Block* block = LocalCache_GetBlock(pDat, wx, wy, wz);
     return block && block->blockId != BLOCK_AIR;
 }
 
@@ -2586,20 +3011,47 @@ void RenderVisibleChunks(WindowData* pDat, Matrix4x4 view)
 
                         // --- Face culling using helper ---
                         int visibleFaces = 0;
-                        if (!LocalCache_BlockSolid(pDat->renderChunks, wx + 1, wy, wz)) visibleFaces |= (1 << 0); // +X
-                        if (!LocalCache_BlockSolid(pDat->renderChunks, wx - 1, wy, wz)) visibleFaces |= (1 << 1); // -X
-                        if (!LocalCache_BlockSolid(pDat->renderChunks, wx, wy + 1, wz)) visibleFaces |= (1 << 2); // +Y
-                        if (!LocalCache_BlockSolid(pDat->renderChunks, wx, wy - 1, wz)) visibleFaces |= (1 << 3); // -Y
-                        if (!LocalCache_BlockSolid(pDat->renderChunks, wx, wy, wz + 1)) visibleFaces |= (1 << 4); // +Z
-                        if (!LocalCache_BlockSolid(pDat->renderChunks, wx, wy, wz - 1)) visibleFaces |= (1 << 5); // -Z
+
+                        if (pDat->advancedFaceCulling)
+                        {
+                            Block* currentBlock = block;
+                            BOOL currentTransparent = Block_IsTransparent(currentBlock->blockId);
+
+                            // Neighbor test helper
+#define CHECK_FACE(dx, dy, dz, faceBit)                                                     \
+                            {                                                                                           \
+                                Block* neighbor = LocalCache_GetBlock(pDat, wx + dx, wy + dy, wz + dz);   \
+                                BOOL neighborTransparent = neighbor ? Block_IsTransparent(neighbor->blockId) : TRUE;    \
+                                if (!neighbor || neighbor->blockId == BLOCK_AIR || currentTransparent != neighborTransparent) \
+                                    visibleFaces |= (1 << faceBit);                                                     \
+                            }
+
+                            CHECK_FACE(+1, 0, 0, 0); // +X
+                            CHECK_FACE(-1, 0, 0, 1); // -X
+                            CHECK_FACE(0, +1, 0, 2); // +Y
+                            CHECK_FACE(0, -1, 0, 3); // -Y
+                            CHECK_FACE(0, 0, +1, 4); // +Z
+                            CHECK_FACE(0, 0, -1, 5); // -Z
+
+#undef CHECK_FACE
+                        }
+                        else {
+                            if (!LocalCache_BlockSolid(pDat, wx + 1, wy, wz)) visibleFaces |= (1 << 0); // +X
+                            if (!LocalCache_BlockSolid(pDat, wx - 1, wy, wz)) visibleFaces |= (1 << 1); // -X
+                            if (!LocalCache_BlockSolid(pDat, wx, wy + 1, wz)) visibleFaces |= (1 << 2); // +Y
+                            if (!LocalCache_BlockSolid(pDat, wx, wy - 1, wz)) visibleFaces |= (1 << 3); // -Y
+                            if (!LocalCache_BlockSolid(pDat, wx, wy, wz + 1)) visibleFaces |= (1 << 4); // +Z
+                            if (!LocalCache_BlockSolid(pDat, wx, wy, wz - 1)) visibleFaces |= (1 << 5); // -Z
+                        }
+
                         if (visibleFaces == 0) continue;
 
                         // --- Frustum culling ---
-                        // Vector4 center = { wx + 0.5f, wy + 0.5f, wz + 0.5f, 1.0f };
-                        // Vector4 clip = MultiplyMatrixVector(pDat->projection, MultiplyMatrixVector(view, center));
-                        // //if (fabsf(clip.w) < 1e-6f) continue;
-                        // float invW = 1.0f / clip.w;
-                        // float cx = clip.x * invW, cy = clip.y * invW, cz = clip.z * invW;
+                        Vector4 center = { wx + 0.5f, wy + 0.5f, wz + 0.5f, 1.0f };
+                        Vector4 clip = MultiplyMatrixVector(pDat->projection, MultiplyMatrixVector(view, center));
+                        if (fabsf(clip.w) < 1e-6f) continue;
+                        float invW = 1.0f / clip.w;
+                        float cx = clip.x * invW, cy = clip.y * invW, cz = clip.z * invW;
 
                         // --- Transform and draw ---
                         Matrix4x4 S = ScalingMatrix(1.0f, 1.0f, 1.0f);
@@ -2611,8 +3063,9 @@ void RenderVisibleChunks(WindowData* pDat, Matrix4x4 view)
                             model,
                             view,
                             pDat->projection,
-                            pDat->textures[block->blockId],
-                            visibleFaces
+                            block,
+                            visibleFaces,
+                            (Vector3){ wx, wy, wz }
                         );
                     }
                 }
@@ -2623,8 +3076,8 @@ void RenderVisibleChunks(WindowData* pDat, Matrix4x4 view)
 
 void RenderWorld(WindowData* pDat, Matrix4x4 view) {
 
-    int cameraChunkX = (int)floorf(pDat->cameraPos.x / CHUNK_SIZE_HORIZ);
-    int cameraChunkZ = (int)floorf(pDat->cameraPos.z / CHUNK_SIZE_HORIZ);
+    int cameraChunkX = pDat->cachedChunkX;
+    int cameraChunkZ = pDat->cachedChunkZ;
 
     for (int dz = -1; dz <= 1; ++dz) {
         for (int dx = -1; dx <= 1; ++dx) {
@@ -2680,8 +3133,8 @@ void RenderWorld(WindowData* pDat, Matrix4x4 view) {
                         float cx = clip.x * invW;
                         float cy = clip.y * invW;
                         float cz = clip.z * invW;
-                        // if (cx < -1.1f || cx > 1.1f || cy < -1.1f || cy > 1.1f || cz < -1.1f || cz > 1.1f)
-                        //     continue;
+                        if (cx < -1.1f || cx > 1.1f || cy < -1.1f || cy > 1.1f || cz < -1.1f || cz > 1.1f)
+                            continue;
 
 
                         if (pDat->enableWireframe)
@@ -2689,7 +3142,7 @@ void RenderWorld(WindowData* pDat, Matrix4x4 view) {
                             DrawCubeWireframe(pDat, model, view, pDat->projection, 0x00FFFF, visibleFaces);
                         }
                         else {
-                            DrawCube(pDat, model, view, pDat->projection, pDat->textures[block->blockId], visibleFaces);
+                            DrawCube(pDat, model, view, pDat->projection, pDat->textures[block->blockId], visibleFaces, (Vector3) { 0 });
                         }
                     }
                 }
@@ -2721,16 +3174,66 @@ Block* World_GetBlockAt(World* world, int x, int y, int z) {
     return Chunk_GetBlock(chunk, localX, y, localZ);
 }
 
+void ClearChunk(Chunk* chunk)
+{
+    for (int y = 0; y < CHUNK_SIZE_VERT; ++y) {
+        for (int z = 0; z < CHUNK_SIZE_HORIZ; ++z) {
+            for (int x = 0; x < CHUNK_SIZE_HORIZ; ++x) {
+                int index = CHUNK_INDEX(x, y, z);
+                chunk->blocks[index].blockId = BLOCK_AIR;
+            }
+        }
+    }
+
+    chunk->dirty = TRUE;
+}
+
+void RegenerateCurrentChunk(WindowData* pDat)
+{
+    int chunkX = pDat->cachedChunkX;
+    int chunkZ = pDat->cachedChunkZ;
+
+    Chunk* chunk = World_GetChunkAt(&pDat->world, chunkX, chunkZ);
+    if (chunk == NULL)
+        return;
+
+    ClearChunk(chunk);
+
+    GenerateChunkTerrain(chunk);
+}
+
 void World_AddChunk(World* world, int chunkX, int chunkZ) {
-    world->chunks = realloc(world->chunks, sizeof(Chunk) * (world->nChunks + 1));
-    Chunk* newChunk = &world->chunks[world->nChunks++];
+    if (!world || !world->chunks) return;
 
-    memset(newChunk, 0, sizeof(Chunk));
-    newChunk->worldX = chunkX;
-    newChunk->worldY = 0;
-    newChunk->worldZ = chunkZ;
+    uint64_t key = HashChunkCoord(chunkX, chunkZ);
 
-    GenerateChunk(newChunk);  // Call your chunk generator
+    // Check if chunk already exists
+    khiter_t k = kh_get(chunks_u64, world->chunks, key);
+    if (k != kh_end(world->chunks)) {
+        // Already exists, do nothing
+        return;
+    }
+
+    // Allocate and initialize new chunk
+    Chunk* chunk = (Chunk*)calloc(1, sizeof(Chunk));
+    if (!chunk) return;
+
+    chunk->worldX = chunkX;
+    chunk->worldY = 0;
+    chunk->worldZ = chunkZ;
+    chunk->dirty = TRUE;
+
+    GenerateChunkTerrain(chunk);
+
+    // Insert into hash map
+    int ret;
+    k = kh_put(chunks_u64, world->chunks, key, &ret);
+    if (ret >= 0) {
+        kh_value(world->chunks, k) = chunk;
+    }
+    else {
+        free(chunk); // insertion failed
+    }
 }
 
 void EnsureChunksAroundCamera(World* world, Vector3 cameraPos) {
