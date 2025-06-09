@@ -167,6 +167,7 @@ typedef struct _WindowData {
     bool advancedFaceCulling;
     bool flying;
     bool skipNextMouseDelta;
+    bool showDebugScreen;
     BYTE placeBlockId;
     float fov;
     Vector3 velocity;
@@ -713,7 +714,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         pDat->placeBlockId = BLOCK_DIRT;
         pDat->light = (Vector4){0.0f, -1.0f, 0.0f, 0.0f};
         pDat->skipNextMouseDelta = false;
-        pDat->object = LoadOBJ("cube.obj");
+        pDat->object = LoadOBJ("teapot2.obj");
         pDat->enableWireframe = false;
         pDat->enableClipping = true;
 
@@ -949,6 +950,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         case 'G':
             pDat->advancedFaceCulling = !pDat->advancedFaceCulling;
             break;
+        case VK_F3:
+            pDat->showDebugScreen = !pDat->showDebugScreen;
+            break;
         }
 
         InvalidateRect(hwnd, NULL, FALSE); // redraw with updated camera
@@ -1124,6 +1128,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             );
         }
 
+        if (pDat->showDebugScreen)
         {
             float x = pDat->cameraPos.x;
             float y = pDat->cameraPos.y;
@@ -1743,8 +1748,8 @@ void RasterizeTriangleTextured(
                     if (v < 0) v = 0;
                     if (v > 1) v = 1;
 
-                    int texX = (int)(u * (texWidth - 1));
-                    int texY = (int)((1.0f - v) * (texHeight - 1)); // flip V
+                    int texX = (int)(u * (texWidth));
+                    int texY = (int)((1.0f - v) * (texHeight)); // flip V
 
                     BYTE* texel = &texture[(texY * texWidth + texX) * 4]; // BGRA
 
@@ -1865,11 +1870,8 @@ void HSVtoRGB(float h, float s, float v, BYTE* outR, BYTE* outG, BYTE* outB)
     *outB = (BYTE)(b * 255.0f);
 }
 
-BYTE* BlendFoliageTexture(BYTE* pSource, Vector3 worldPos)
+COLORREF GetFoliageColor(Vector3 worldPos)
 {
-    BYTE* pColoredTexture = (BYTE*)malloc(16 * 16 * 4);
-    if (!pColoredTexture) return;
-
     float noise = (float)perlin_noise(worldPos.x * 0.01, worldPos.y * 0.01f, worldPos.z * 0.01f) * 5.0f;
     float hue = fmodf((noise + 1.0f) * 0.5f, 1.0f);
     if (hue < 0.0f) hue += 1.0f;
@@ -1877,17 +1879,52 @@ BYTE* BlendFoliageTexture(BYTE* pSource, Vector3 worldPos)
     BYTE rHue, gHue, bHue;
     HSVtoRGB(hue, 1.0f, 1.0f, &rHue, &gHue, &bHue);
 
-    for (int i = 0; i < 16 * 16; ++i) {
-        BYTE* src = &pSource[i * 4];
-        BYTE* dst = &pColoredTexture[i * 4];
+    return RGB(rHue, gHue, bHue);
+}
 
-        dst[0] = (BYTE)((src[0] * bHue) / 255);  // Blue
-        dst[1] = (BYTE)((src[1] * gHue) / 255);  // Green
-        dst[2] = (BYTE)((src[2] * rHue) / 255);  // Red
-        dst[3] = src[3];                         // Alpha
+void ColorBlendTexture(BYTE* pSource, BYTE* pDest, COLORREF color)
+{
+    if (pSource == NULL || pDest == NULL)
+        return;
+
+    uint8_t rMod = GetRValue(color);
+    uint8_t gMod = GetGValue(color);
+    uint8_t bMod = GetBValue(color);
+
+    for (int i = 0; i < 16 * 16; ++i)
+    {
+        uint8_t* src = &pSource[i * 4];
+        uint8_t* dst = &pDest[i * 4];
+
+        uint16_t tmpB = src[0] * bMod;
+        uint16_t tmpG = src[1] * gMod;
+        uint16_t tmpR = src[2] * rMod;
+
+        dst[0] = (uint8_t)((tmpB + (tmpB >> 8)) >> 8);  // Blue
+        dst[1] = (uint8_t)((tmpG + (tmpG >> 8)) >> 8);  // Green
+        dst[2] = (uint8_t)((tmpR + (tmpR >> 8)) >> 8);  // Red
+        dst[3] = src[3];                                // Alpha unchanged
     }
+}
 
-    return pColoredTexture;
+void AlphaBlendTexture(BYTE* pSource, BYTE* pDest)
+{
+    for (int i = 0; i < 16 * 16; ++i)
+    {
+        BYTE* dst = &pDest[i * 4];  // BGRA
+        BYTE* src = &pSource[i * 4];
+
+        uint8_t a0 = src[3];          // Alpha of overlay pixel
+        uint8_t a1 = 255 - a0;        // Inverse alpha
+
+        for (int c = 0; c < 3; ++c)   // Blue, Green, Red
+        {
+            uint16_t tmp = a0 * src[c] + a1 * dst[c] + 0x80;
+            dst[c] = (uint8_t)((tmp + (tmp >> 8)) >> 8);
+        }
+
+        dst[3] = 255;  // Set result alpha to fully opaque
+    }
 }
 
 void DrawCube(WindowData* pDat,
@@ -1951,38 +1988,28 @@ void DrawCube(WindowData* pDat,
 
     pTexture = pDat->textures[block->blockId];
 
-    if (block->blockId == BLOCK_LEAVES || block->blockId == BLOCK_GRASS)
-    {
-        bFreeLater = TRUE;
-        pColoredTexture = BlendFoliageTexture(pDat->textures[block->blockId], worldPos);
-        pTexture = pColoredTexture;
+    static BYTE tempTex[4][16 * 16 * 4];
 
-        if (block->blockId == BLOCK_GRASS)
+    if (block->blockId == BLOCK_LEAVES|| block->blockId == BLOCK_GRASS)
+    {
+        COLORREF foliageColor = GetFoliageColor(worldPos);
+
+        if (block->blockId == BLOCK_LEAVES)
+        {
+            memcpy(tempTex[0], pDat->textures[BLOCK_DIRT], 16 * 16 * 4);
+            ColorBlendTexture(pDat->textures[BLOCK_LEAVES], tempTex[0], foliageColor);
+            pTexture = tempTex[0];
+        }
+        else if (block->blockId == BLOCK_GRASS)
         {
             BYTE* pOriginal = pDat->textures[BLOCK_DIRT];
-            BYTE* pOverlay = BlendFoliageTexture(pDat->textures[BLOCK_GRASS_SIDE_OVERLAY], worldPos);
-            
 
-            pGrassSideTexture = (BYTE*)malloc(16 * 16 * 4);
-            if (!pGrassSideTexture) {
-                free(pOverlay);
-                return;
-            }
+            // Copy dirt into temp
+            memcpy(tempTex[0], pDat->textures[BLOCK_DIRT], 16 * 16 * 4);
+            ColorBlendTexture(pDat->textures[BLOCK_GRASS_SIDE_OVERLAY], tempTex[1], foliageColor);
+            AlphaBlendTexture(tempTex[1], tempTex[0]);
 
-            for (int i = 0; i < 16 * 16; ++i) {
-                BYTE* orig = &pOriginal[i * 4];   // BGRA
-                BYTE* over = &pOverlay[i * 4];
-                BYTE* dst = &pGrassSideTexture[i * 4];
-
-                float alpha = over[3] / 255.0f;
-
-                dst[0] = (BYTE)(over[0] * alpha + orig[0] * (1.0f - alpha)); // Blue
-                dst[1] = (BYTE)(over[1] * alpha + orig[1] * (1.0f - alpha)); // Green
-                dst[2] = (BYTE)(over[2] * alpha + orig[2] * (1.0f - alpha)); // Red
-                dst[3] = 255; // Fully opaque result
-            }
-
-            free(pOverlay);
+            ColorBlendTexture(pDat->textures[BLOCK_GRASS], tempTex[2], foliageColor);
         }
     }
 
@@ -1996,11 +2023,18 @@ void DrawCube(WindowData* pDat,
         if (block->blockId == BLOCK_GRASS)
         {
             if (face == 2)       // +Y (Top)
-                pTexture = pColoredTexture;
+                pTexture = tempTex[2];
             else if (face == 3)  // -Y (Bottom)
                 pTexture = pDat->textures[BLOCK_DIRT];
             else                 // Sides
-                pTexture = pGrassSideTexture;
+                pTexture = tempTex[0];
+        }
+        else if (block->blockId == BLOCK_LOG)
+        {
+            if (face == 2 || face == 3)
+                pTexture = pDat->textures[BLOCK_LOG_TOP];
+            else
+                pTexture = pDat->textures[BLOCK_LOG];
         }
 
         // two triangles per face
@@ -2069,18 +2103,6 @@ void DrawCube(WindowData* pDat,
                 }
             }
         }
-    }
-
-    if (bFreeLater == TRUE)
-    {
-        free(pColoredTexture);
-        bFreeLater = FALSE;
-    }
-
-    if (pGrassSideTexture != NULL)
-    {
-        free(pGrassSideTexture);
-        pGrassSideTexture = NULL;
     }
 }
 
