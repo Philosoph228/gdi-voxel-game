@@ -190,6 +190,8 @@ typedef struct _WindowData {
     Vector3 velocity;
     BOOL keyDown[256];
 
+    unsigned int polyCount;
+
     Chunk* renderChunks[3][3];
     int cachedChunkX;
     int cachedChunkZ;
@@ -228,14 +230,14 @@ enum BlockId {
     BLOCK_COUNT
 };
 
-__forceinline BOOL Block_IsTransparent(enum BlockId blockId)
+__forceinline BOOL Block_IsTransparentBlockId(enum BlockId blockId)
 {
     return blockId == BLOCK_AIR || blockId == BLOCK_GLASS || blockId == BLOCK_LEAVES;
 }
 
-__forceinline BOOL Block_IsTransparent2(Block block)
+__forceinline BOOL Block_IsTransparentBlock(Block block)
 {
-    return Block_IsTransparent(block.blockId);
+    return Block_IsTransparentBlockId(block.blockId);
 }
 
 static float angleX = 0.0f;
@@ -338,7 +340,7 @@ void BuildTriangularRoof(World* world, Block roofBlock,
     int width, int depth, int wallHeight);
 void BuildHouse(World* world, Block wallBlock, Block roofBlock);
 void UpdateSunDirection(WindowData* pDat, float currentTimeSeconds, float cycleSpeed);
-ChunkMesh GreedyMeshChunk(Chunk* chunk);
+ChunkMesh GreedyMeshChunk(Chunk* chunk, Chunk* neighbors[6]);
 void UpdateRenderChunks(WindowData* pDat);
 #endif
 
@@ -538,10 +540,10 @@ void LoadSettings(WindowData* pDat)
     fclose(fp);
 }
 
-void LoadWorld(World* world)
+BOOL LoadWorld(World* world)
 {
     FILE* fp = fopen("world.dat", "rb");
-    if (!fp) return;
+    if (!fp) return FALSE;
 
     // Free existing hash map
     if (world->chunks) {
@@ -575,6 +577,8 @@ void LoadWorld(World* world)
     }
 
     fclose(fp);
+
+    return TRUE;
 }
 
 void SaveWorld(World* world)
@@ -751,8 +755,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         pDat->enableWireframe = false;
         pDat->enableClipping = true;
 
-        // InitWorld(&pDat->world);
-        LoadWorld(&pDat->world);
+        if (!LoadWorld(&pDat->world))
+        {
+            InitWorld(&pDat->world);
+        }
         // //World_PlaceBlockAt(&pDat->world, 0, 0, 0, (Block) {.pTexture = pDat->bricksTexture});
         // World_InitFlatGround(&pDat->world, (Block) { .blockId = BLOCK_DIRT });
         // BuildHouse(&pDat->world, (Block) { .blockId = BLOCK_PLANKS }, (Block) { .blockId = BLOCK_BRICKS });
@@ -1016,6 +1022,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         PAINTSTRUCT ps;
         HDC hdc = BeginPaint(hwnd, &ps);
 
+        pDat->polyCount = 0;
 
         // --- Add this timing block ---
         static LARGE_INTEGER lastTime = { 0 };
@@ -1177,13 +1184,13 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             float yaw = pDat->yaw;
             float pitch = pDat->pitch;
 
-            const wchar_t* format = L"x: %.2f, y: %.2f, z: %.2f\r\nyaw: %.2f, pitch: %.2f\r\nfov: %.2f";
-            int len = _scwprintf(format, x, y, z, yaw, pitch, pDat->fov);
+            const wchar_t* format = L"x: %.2f, y: %.2f, z: %.2f\r\nyaw: %.2f, pitch: %.2f\r\nfov: %.2f\r\ntriangles: %u";
+            int len = _scwprintf(format, x, y, z, yaw, pitch, pDat->fov, pDat->polyCount);
             if (len <= 0) return; // Handle formatting error
 
             wchar_t* buffer = (wchar_t*)malloc((len + 1) * sizeof(wchar_t));
 
-            swprintf_s(buffer, len + 1, format, x, y, z, yaw, pitch, pDat->fov);
+            swprintf_s(buffer, len + 1, format, x, y, z, yaw, pitch, pDat->fov, pDat->polyCount);
 
             DrawText(pDat->hdcMem, buffer, len, &rcClient, 0); // len is char count, not bytes
 
@@ -1693,7 +1700,7 @@ void RasterizeTriangleTextured(
     BYTE* texture,       // 24-bit BGR texture data, row aligned
     int texWidth,
     int texHeight,
-    float intesity)
+    float intensity)
 {
     // Compute bounding box
     int minX = (int)fmaxf(0.0f, floorf(fminf(fminf(pts[0].x, pts[1].x), pts[2].x)));
@@ -1762,8 +1769,6 @@ void RasterizeTriangleTextured(
                     // Skip
                 }
                 else {
-                    // pDat->zBuffer[idx] = ndcZ;
-
                     // Perspective correct interpolation of UV
                     // Calculate interpolated 1/w
                     float wInterp =
@@ -1783,12 +1788,14 @@ void RasterizeTriangleTextured(
                             lambda2 * uvs[1].y * invWs[1] +
                             lambda3 * uvs[2].y * invWs[2]) * invW;
 
+                    // Old stretch code
                     // Clamp UV to [0..1]
                     // if (u < 0) u = 0;
                     // if (u > 1) u = 1;
                     // if (v < 0) v = 0;
                     // if (v > 1) v = 1;
 
+                    // New texture tiling
                     u = u - floorf(u);
                     v = v - floorf(v);
 
@@ -1797,7 +1804,7 @@ void RasterizeTriangleTextured(
 
                     BYTE* texel = &texture[(texY * texWidth + texX) * 4]; // BGRA
 
-                    float scaledIntensity = 128.0f + (intesity * 127.0f);
+                    float scaledIntensity = 128.0f + (intensity * 127.0f);
                     float scale = scaledIntensity / 255.0f;
 
                     BYTE r = (BYTE)(texel[2] * scale);
@@ -1889,6 +1896,8 @@ static void EmitTriangle(WindowData* pDat, VertexOut tri[3], BYTE* texture, Vect
     else {
         RasterizeTriangleTextured(pDat, screen, invW, uv, texture, 16, 16, intensity);
     }
+
+    ++pDat->polyCount;
 }
 
 void HSVtoRGB(float h, float s, float v, BYTE* outR, BYTE* outG, BYTE* outB)
@@ -2751,29 +2760,49 @@ void CarveCaves(Chunk* chunk)
     chunk->dirty = TRUE;
 }
 
-void GenerateChunkTerrain(Chunk* chunk)
-{
+typedef struct {
+    uint32_t state;
+} RNG;
 
+void RNG_Init(RNG* rng, uint32_t seed) {
+    rng->state = seed ? seed : 0xdeadbeef;
+}
+
+uint32_t RNG_Next(RNG* rng) {
+    rng->state ^= rng->state << 13;
+    rng->state ^= rng->state >> 17;
+    rng->state ^= rng->state << 5;
+    return rng->state;
+}
+
+int RNG_NextInt(RNG* rng, int max) {
+    return RNG_Next(rng) % max;
+}
+
+void GenerateChunkTerrain(Chunk* chunk) {
     chunk->dirty = TRUE;
-    float frequency = 0.05f;   // controls "smoothness"
-    float amplitude = 12.0f;   // max terrain variation
+    float frequency = 0.05f;
+    float amplitude = 12.0f;
     int baseHeight = 32;
 
+    int originX = chunk->worldX * CHUNK_SIZE;
+    int originZ = chunk->worldZ * CHUNK_SIZE;
+
+    uint32_t chunkSeed = (chunk->worldX * 73428767u) ^ (chunk->worldZ * 912931u);
+    RNG rng;
+    RNG_Init(&rng, chunkSeed);
+
+    // Generate heightmap and terrain blocks
     for (int z = 0; z < CHUNK_SIZE; ++z) {
         for (int x = 0; x < CHUNK_SIZE; ++x) {
-            // World-space coordinates
-            int worldX = chunk->worldX * CHUNK_SIZE + x;
-            int worldZ = chunk->worldZ * CHUNK_SIZE + z;
-
-            // Sample noise
-            float noise = perlin_noise((float)worldX * frequency, 0.0f, (float)worldZ * frequency);
+            int worldX = originX + x;
+            int worldZ = originZ + z;
+            float noise = perlin_noise(worldX * frequency, 0.0f, worldZ * frequency);
             int height = baseHeight + (int)(noise * amplitude);
 
-            // Clamp height
             if (height < 1) height = 1;
             if (height >= CHUNK_HEIGHT) height = CHUNK_HEIGHT - 1;
 
-            // Fill blocks
             for (int y = 0; y < CHUNK_HEIGHT; ++y) {
                 int index = CHUNK_INDEX(x, y, z);
                 Block* block = &chunk->blocks[index];
@@ -2787,39 +2816,52 @@ void GenerateChunkTerrain(Chunk* chunk)
                 else
                     block->blockId = BLOCK_AIR;
             }
-            // Randomly try to place a tree on this grass block
-            if (rand() % 25 == 0 && height + 5 < CHUNK_HEIGHT) {
-                // Place trunk (4 blocks high)
-                for (int t = 0; t < 4; ++t) {
-                    int y = height + t;
-                    int idx = CHUNK_INDEX(x, y, z);
-                    chunk->blocks[idx].blockId = BLOCK_LOG;
-                }
+        }
+    }
 
-                // Place leaves in a cube around top of trunk
-                int topY = height + 4;
-                for (int dy = -2; dy <= 2; ++dy) {
-                    for (int dz = -2; dz <= 2; ++dz) {
-                        for (int dx = -2; dx <= 2; ++dx) {
-                            int lx = x + dx;
-                            int ly = topY + dy;
-                            int lz = z + dz;
+    // Tree generation over a 32x32 area centered on the chunk
+    for (int dz = -CHUNK_SIZE; dz < CHUNK_SIZE * 2; ++dz) {
+        for (int dx = -CHUNK_SIZE; dx < CHUNK_SIZE * 2; ++dx) {
+            int worldX = originX + dx;
+            int worldZ = originZ + dz;
 
-                            if (lx < 0 || lx >= CHUNK_SIZE ||
-                                ly < 0 || ly >= CHUNK_HEIGHT ||
-                                lz < 0 || lz >= CHUNK_SIZE)
-                                continue;
+            uint32_t treeSeed = (worldX * 374761393u) ^ (worldZ * 668265263u);
+            RNG_Init(&rng, treeSeed);
+            if (RNG_NextInt(&rng, 25) != 0) continue;
 
-                            // Skip corners for a rounder shape
-                            if (abs(dx) == 2 && abs(dz) == 2)
-                                continue;
+            float noise = perlin_noise((float)worldX * frequency, 0.0f, (float)worldZ * frequency);
+            int height = baseHeight + (int)(noise * amplitude);
+            if (height + 6 >= CHUNK_HEIGHT) continue;
 
-                            int lid = CHUNK_INDEX(lx, ly, lz);
-                            if (chunk->blocks[lid].blockId == BLOCK_AIR)
-                                chunk->blocks[lid].blockId = BLOCK_LEAVES;
-                        }
+            int trunkHeight = 5;
+            int top = height + trunkHeight;
+
+            for (int t = 0; t < trunkHeight; ++t) {
+                int y = height + t;
+                if (dx >= 0 && dx < CHUNK_SIZE && dz >= 0 && dz < CHUNK_SIZE && y < CHUNK_HEIGHT)
+                    chunk->blocks[CHUNK_INDEX(dx, y, dz)].blockId = BLOCK_LOG;
+            }
+
+            for (int dy = -2; dy <= 2; ++dy) {
+                for (int dzl = -2; dzl <= 2; ++dzl) {
+                    for (int dxl = -2; dxl <= 2; ++dxl) {
+                        int lx = dx + dxl;
+                        int ly = top + dy;
+                        int lz = dz + dzl;
+                        if (lx < 0 || lx >= CHUNK_SIZE || lz < 0 || lz >= CHUNK_SIZE || ly >= CHUNK_HEIGHT)
+                            continue;
+                        if (abs(dxl) == 2 && abs(dzl) == 2 && dy >= 0) continue;
+                        int idx = CHUNK_INDEX(lx, ly, lz);
+                        if (chunk->blocks[idx].blockId == BLOCK_AIR)
+                            chunk->blocks[idx].blockId = BLOCK_LEAVES;
                     }
                 }
+            }
+
+            for (int t = 1; t <= 2; ++t) {
+                int ly = top - 2 + t;
+                if (dx >= 0 && dx < CHUNK_SIZE && dz >= 0 && dz < CHUNK_SIZE && ly < CHUNK_HEIGHT)
+                    chunk->blocks[CHUNK_INDEX(dx, ly, dz)].blockId = BLOCK_LOG;
             }
         }
     }
@@ -3020,9 +3062,9 @@ void RenderVisibleChunksNew(WindowData* pDat, Matrix4x4 view)
             for (size_t i = 0; i < chunk->mesh->count; ++i) {
                 Quad* q = &chunk->mesh->quads[i];
 
-                float px = baseX + q->x + 0.5f;
-                float py = q->y + 0.5f;
-                float pz = baseZ + q->z + 0.5f;
+                float px = baseX + q->x + q->dx * 0.5f;
+                float py = q->y + q->dy * 0.5f;
+                float pz = baseZ + q->z + q->dz * 0.5f;
 
                 float sx = (q->dx > 0) ? q->dx : 1.0f;
                 float sy = (q->dy > 0) ? q->dy : 1.0f;
@@ -3075,13 +3117,13 @@ void RenderVisibleChunksOld(WindowData* pDat, Matrix4x4 view)
                         if (pDat->advancedFaceCulling)
                         {
                             Block* currentBlock = block;
-                            BOOL currentTransparent = Block_IsTransparent(currentBlock->blockId);
+                            BOOL currentTransparent = Block_IsTransparentBlockId(currentBlock->blockId);
 
                             // Neighbor test helper
 #define CHECK_FACE(dx, dy, dz, faceBit)                                                     \
                             {                                                                                           \
                                 Block* neighbor = LocalCache_GetBlock(pDat, wx + dx, wy + dy, wz + dz);   \
-                                BOOL neighborTransparent = neighbor ? Block_IsTransparent(neighbor->blockId) : TRUE;    \
+                                BOOL neighborTransparent = neighbor ? Block_IsTransparentBlockId(neighbor->blockId) : TRUE;    \
                                 if (!neighbor || neighbor->blockId == BLOCK_AIR || currentTransparent != neighborTransparent) \
                                     visibleFaces |= (1 << faceBit);                                                     \
                             }
@@ -3197,7 +3239,7 @@ void RegenerateCurrentChunk(WindowData* pDat)
 
     ClearChunk(chunk);
 
-    GenerateChunk(chunk);
+    GenerateChunkTerrain(chunk);
 }
 
 void World_AddChunk(World* world, int chunkX, int chunkZ) {
@@ -3366,126 +3408,199 @@ static void EmitQuad(ChunkMesh* mesh,
 
 #define INITIAL_QUADS_CAPACITY 2048
 
-ChunkMesh GreedyMeshChunk(Chunk* chunk) {
+typedef enum Axis {
+    AXIS_X = 0,
+    AXIS_Y = 1,
+    AXIS_Z = 2
+} Axis;
+
+typedef enum FaceDirection {
+    FACE_POS_X = 0,
+    FACE_NEG_X = 1,
+    FACE_POS_Y = 2,
+    FACE_NEG_Y = 3,
+    FACE_POS_Z = 4,
+    FACE_NEG_Z = 5
+} FaceDirection;
+
+
+enum NeighborIndex {
+    NEIGHBOR_POS_X = 0,
+    NEIGHBOR_NEG_X = 1,
+    NEIGHBOR_POS_Y = 2,
+    NEIGHBOR_NEG_Y = 3,
+    NEIGHBOR_POS_Z = 4,
+    NEIGHBOR_NEG_Z = 5
+};
+
+Block GetBlockWithNeighbors(
+    Chunk* chunk, Chunk** neighbors,
+    int x, int y, int z)
+{
+    if (x >= 0 && x < CHUNK_SIZE &&
+        y >= 0 && y < CHUNK_HEIGHT &&
+        z >= 0 && z < CHUNK_SIZE)
+    {
+        return *Chunk_GetBlock(chunk, x, y, z);
+    }
+
+    Chunk* target = NULL;
+    if (x < 0) target = neighbors[NEIGHBOR_NEG_X], x += CHUNK_SIZE;
+    else if (x >= CHUNK_SIZE) target = neighbors[NEIGHBOR_POS_X], x -= CHUNK_SIZE;
+    else if (y < 0) target = neighbors[NEIGHBOR_NEG_Y], y += CHUNK_HEIGHT;
+    else if (y >= CHUNK_HEIGHT) target = neighbors[NEIGHBOR_POS_Y], y -= CHUNK_HEIGHT;
+    else if (z < 0) target = neighbors[NEIGHBOR_NEG_Z], z += CHUNK_SIZE;
+    else if (z >= CHUNK_SIZE) target = neighbors[NEIGHBOR_POS_Z], z -= CHUNK_SIZE;
+
+    if (target)
+        return *Chunk_GetBlock(target, x, y, z);
+
+    return (Block) { .blockId = BLOCK_AIR };
+}
+
+
+ChunkMesh GreedyMeshChunk(Chunk* chunk, Chunk* neighbors[6]) {
     ChunkMesh mesh;
     mesh.count = 0;
     mesh.capacity = INITIAL_QUADS_CAPACITY;
     mesh.quads = malloc(sizeof(Quad) * mesh.capacity);
-    if (!mesh.quads) abort();  // out-of-memory bailout
+    if (!mesh.quads) abort(); // Bail out on memory allocation failure
 
-    const int dims[3] = { CHUNK_SIZE, CHUNK_HEIGHT, CHUNK_SIZE };
-    uint8_t* mask = NULL;
-    uint8_t* ids = NULL;
-    int o[3];
+    const int chunkDims[3] = { CHUNK_SIZE, CHUNK_HEIGHT, CHUNK_SIZE };
+    uint8_t* visibilityMask = NULL;
+    uint8_t* materialIds = NULL;
+    int originCoords[3];
 
-    for (int d = 0; d < 3; ++d) {
-        int u = (d + 1) % 3;
-        int v = (d + 2) % 3;
-        int maskSize = dims[u] * dims[v];
-        mask = calloc(maskSize, 1);
-        ids = calloc(maskSize, 1);
+    // Sweep through each axis to determine exposed faces
+    for (Axis primaryAxis = AXIS_X; primaryAxis <= AXIS_Z; ++primaryAxis) {
+        Axis axisU = (primaryAxis + 1) % 3;
+        Axis axisV = (primaryAxis + 2) % 3;
+        int planeSize = chunkDims[axisU] * chunkDims[axisV];
 
-        for (int slice = -1; slice < dims[d]; ++slice) {
-            memset(mask, 0, maskSize);
-            for (int j = 0; j < dims[v]; ++j) {
-                for (int i = 0; i < dims[u]; ++i) {
-                    int a[3] = { 0 }, b[3] = { 0 };
-                    a[d] = slice; b[d] = slice + 1;
-                    a[u] = b[u] = i;
-                    a[v] = b[v] = j;
+        visibilityMask = calloc(planeSize, 1);
+        materialIds = calloc(planeSize, 1);
 
-                    Block A = (a[d] >= 0 && a[d] < dims[d])
-                        ? BLOCK_AT(chunk, a[0], a[1], a[2])
-                        : (Block) { .blockId = BLOCK_AIR };
-                    Block B = (b[d] >= 0 && b[d] < dims[d])
-                        ? BLOCK_AT(chunk, b[0], b[1], b[2])
-                        : (Block) { .blockId = BLOCK_AIR };
-                    bool solidA = !Block_IsTransparent(A.blockId);
-                    bool solidB = !Block_IsTransparent(B.blockId);
-                    if (solidA == solidB) continue;
+        // Iterate through the slices on the current axis
+        for (int sliceIndex = -1; sliceIndex < chunkDims[primaryAxis]; ++sliceIndex) {
+            memset(visibilityMask, 0, planeSize);
 
-                    int idx = i + j * dims[u];
-                    mask[idx] = 1;
-                    ids[idx] = solidA ? A.blockId : B.blockId;
+            // Generate the visibility mask and material IDs for this slice
+            for (int vCoord = 0; vCoord < chunkDims[axisV]; ++vCoord) {
+                for (int uCoord = 0; uCoord < chunkDims[axisU]; ++uCoord) {
+                    int coordA[3] = { 0 }, coordB[3] = { 0 };
+                    coordA[primaryAxis] = sliceIndex;
+                    coordB[primaryAxis] = sliceIndex + 1;
+                    coordA[axisU] = coordB[axisU] = uCoord;
+                    coordA[axisV] = coordB[axisV] = vCoord;
+
+                    Block blockA = GetBlockWithNeighbors(chunk, neighbors, coordA[0], coordA[1], coordA[2]);
+                    Block blockB = GetBlockWithNeighbors(chunk, neighbors, coordB[0], coordB[1], coordB[2]);
+
+                    bool solidA = blockA.blockId != BLOCK_AIR;
+                    bool solidB = blockB.blockId != BLOCK_AIR;
+
+                    if (solidA == solidB) continue; // Skip if both are solid or both are transparent
+
+                    int maskIndex = uCoord + vCoord * chunkDims[axisU];
+                    visibilityMask[maskIndex] = 1;
+                    materialIds[maskIndex] = solidA ? blockA.blockId : blockB.blockId;
                 }
             }
 
-            for (int j = 0; j < dims[v]; ++j) {
-                for (int i = 0; i < dims[u]; ) {
-                    int idx = i + j * dims[u];
-                    if (!mask[idx]) { ++i; continue; }
+            // Greedily merge quads in the mask
+            for (int vCoord = 0; vCoord < chunkDims[axisV]; ++vCoord) {
+                for (int uCoord = 0; uCoord < chunkDims[axisU]; ) {
+                    int maskIndex = uCoord + vCoord * chunkDims[axisU];
+                    if (!visibilityMask[maskIndex]) {
+                        ++uCoord;
+                        continue;
+                    }
 
-                    int w = 1;
-                    while (i + w < dims[u] && mask[idx + w] && ids[idx + w] == ids[idx]) ++w;
-                    int h = 1;
-                    bool stop;
-                    while (j + h < dims[v]) {
-                        stop = false;
-                        for (int k = 0; k < w; ++k) {
-                            int idx2 = (i + k) + (j + h) * dims[u];
-                            if (!mask[idx2] || ids[idx2] != ids[idx]) { stop = true; break; }
+                    // Calculate maximum width of the current quad
+                    int quadWidth = 1;
+                    while (uCoord + quadWidth < chunkDims[axisU] &&
+                        visibilityMask[maskIndex + quadWidth] &&
+                        materialIds[maskIndex + quadWidth] == materialIds[maskIndex]) {
+                        ++quadWidth;
+                    }
+
+                    // Calculate maximum height of the current quad
+                    int quadHeight = 1;
+                    bool stopExpanding = false;
+                    while (vCoord + quadHeight < chunkDims[axisV]) {
+                        stopExpanding = false;
+                        for (int offsetU = 0; offsetU < quadWidth; ++offsetU) {
+                            int index = (uCoord + offsetU) + (vCoord + quadHeight) * chunkDims[axisU];
+                            if (!visibilityMask[index] || materialIds[index] != materialIds[maskIndex]) {
+                                stopExpanding = true;
+                                break;
+                            }
                         }
-                        if (stop) break;
-                        ++h;
+                        if (stopExpanding) break;
+                        ++quadHeight;
                     }
 
-                    o[u] = i;
-                    o[v] = j;
-                    bool frontSolid = !Block_IsTransparent2(
-                        (slice + 1 >= 0 && slice + 1 < dims[d])
-                        ? BLOCK_AT(chunk,
-                            (d == 0 ? slice + 1 : o[0]),
-                            (d == 1 ? slice + 1 : o[1]),
-                            (d == 2 ? slice + 1 : o[2]))
-                        : (Block) { .blockId = BLOCK_AIR }
-                    );
+                    // Determine origin coordinates of the quad in 3D space
+                    originCoords[axisU] = uCoord;
+                    originCoords[axisV] = vCoord;
+                    bool isFrontFaceSolid = (
+                        (sliceIndex + 1 >= 0 && sliceIndex + 1 < chunkDims[primaryAxis])
+                        ? Chunk_GetBlock(chunk,
+                            (primaryAxis == AXIS_X ? sliceIndex + 1 : originCoords[0]),
+                            (primaryAxis == AXIS_Y ? sliceIndex + 1 : originCoords[1]),
+                            (primaryAxis == AXIS_Z ? sliceIndex + 1 : originCoords[2]))->blockId
+                        : BLOCK_AIR
+                    ) != BLOCK_AIR;
+                    originCoords[primaryAxis] = sliceIndex + (isFrontFaceSolid ? 1 : 0);
 
-                    o[d] = slice + (frontSolid ? 1 : 0);
-                    int x0 = o[0], y0 = o[1], z0 = o[2];
+                    int x0 = originCoords[0];
+                    int y0 = originCoords[1];
+                    int z0 = originCoords[2];
 
+                    // Compute the size of the quad based on primary axis
                     int dx = 1, dy = 1, dz = 1;
-                    if (d == 0)
-                    {
-                        dy = w;
-                        dz = h;
+                    if (primaryAxis == AXIS_X) {
+                        dy = quadWidth;
+                        dz = quadHeight;
                     }
-                    else if (d == 1) {
-                        dx = h;
-                        dz = w;
+                    else if (primaryAxis == AXIS_Y) {
+                        dx = quadHeight;
+                        dz = quadWidth;
                     }
-                    else if (d == 2) {
-                        dx = w;
-                        dy = h;
+                    else if (primaryAxis == AXIS_Z) {
+                        dx = quadWidth;
+                        dy = quadHeight;
                     }
 
-                    int face;
-                    if (d == 1) {
-                        face = frontSolid ? 3 : 2; // Correct Y face orientation
+                    // Determine which face index this quad corresponds to
+                    FaceDirection face;
+                    if (primaryAxis == AXIS_Y) {
+                        face = isFrontFaceSolid ? FACE_NEG_Y : FACE_POS_Y;
+                    }
+                    else if (primaryAxis == AXIS_X) {
+                        face = isFrontFaceSolid ? FACE_NEG_X : FACE_POS_X;
                     }
                     else {
-                        face = frontSolid ? (d * 2 + 1) : (d * 2);
+                        face = isFrontFaceSolid ? FACE_NEG_Z : FACE_POS_Z;
                     }
 
-                    if (mesh.count >= mesh.capacity) {
-                        mesh.capacity *= 2;
-                        Quad* newQuads = realloc(mesh.quads, sizeof(Quad) * mesh.capacity);
-                        if (!newQuads) abort();
-                        mesh.quads = newQuads;
-                    }
+                    // Emit the finalized quad
+                    EmitQuad(&mesh, x0, y0, z0, dx, dy, dz, face, materialIds[maskIndex]);
 
-                    EmitQuad(&mesh, x0, y0, z0, dx, dy, dz, face, ids[idx]);
-                    for (int jj = 0; jj < h; ++jj) {
-                        for (int ii = 0; ii < w; ++ii) {
-                            mask[(i + ii) + (j + jj) * dims[u]] = 0;
+                    // Clear merged cells in the mask to avoid reprocessing
+                    for (int offsetV = 0; offsetV < quadHeight; ++offsetV) {
+                        for (int offsetU = 0; offsetU < quadWidth; ++offsetU) {
+                            visibilityMask[(uCoord + offsetU) + (vCoord + offsetV) * chunkDims[axisU]] = 0;
                         }
                     }
-                    i += w;
+
+                    uCoord += quadWidth;
                 }
             }
         }
 
-        free(mask);
-        free(ids);
+        free(visibilityMask);
+        free(materialIds);
     }
 
     return mesh;
@@ -3516,7 +3631,18 @@ void UpdateRenderChunks(WindowData* pDat)
             if (!chunk->mesh || chunk->dirty) {
                 if (!chunk->mesh)
                     chunk->mesh = malloc(sizeof(ChunkMesh));
-                *chunk->mesh = GreedyMeshChunk(chunk);
+
+
+                Chunk* neighbors[6] = {
+                    /* POS_X */ (dx < 1) ? pDat->renderChunks[dz + 1][dx + 2] : NULL,
+                    /* NEG_X */ (dx > -1) ? pDat->renderChunks[dz + 1][dx] : NULL,
+                    /* POS_Y */ NULL, // vertical neighbors not available right now
+                    /* NEG_Y */ NULL,
+                    /* POS_Z */ (dz < 1) ? pDat->renderChunks[dz + 2][dx + 1] : NULL,
+                    /* NEG_Z */ (dz > -1) ? pDat->renderChunks[dz][dx + 1] : NULL,
+                };
+
+                *chunk->mesh = GreedyMeshChunk(chunk, neighbors);
                 chunk->dirty = FALSE;
             }
         }
