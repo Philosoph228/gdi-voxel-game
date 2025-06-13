@@ -1,7 +1,7 @@
 #include "pch.h"
 #include "CppUnitTest.h"
 extern "C" {
-#include "../mathlib/mathlib.h"
+    #include "../wincraft.h"
 }
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;

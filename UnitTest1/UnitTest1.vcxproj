@@ -170,8 +170,8 @@
     <ClInclude Include="pch.h" />
   </ItemGroup>
   <ItemGroup>
-    <ProjectReference Include="..\mathlib\mathlib.vcxproj">
-      <Project>{2d1b0b14-0cd8-4a1d-b896-b8569ed02345}</Project>
+    <ProjectReference Include="..\wincraft.vcxproj">
+      <Project>{eb44f955-8955-436d-9c4d-4c627c3f4f6f}</Project>
     </ProjectReference>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
