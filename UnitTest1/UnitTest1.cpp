@@ -1,6 +1,9 @@
-#include "pch.h"
+﻿#include "pch.h"
 #include "CppUnitTest.h"
+
 extern "C" {
+    #define _USE_MATH_DEFINES
+    #include "math.h"
     #include "../wincraft.h"
 }
 
@@ -240,10 +243,240 @@ namespace UnitTest1
         TEST_METHOD(RotationYTest)
         {
             Vector3 v = { 1, 0, 0 };
-            Matrix4x4 rot = RotationY(3.14159265f / 2.0f);
+            Matrix4x4 rot = RotationY((float)M_PI / 2.0f);
             Vector3 r = TransformVertex(v, rot);
             Assert::IsTrue(FloatEqual(r.x, 0.0f));
             Assert::IsTrue(FloatEqual(r.z, -1.0f));
+        }
+
+
+    };
+
+    TEST_CLASS(QuaternionTests)
+    {
+    public:
+        const float EPSILON = 1e-5f;
+
+        bool FloatEqual(float a, float b) {
+            return fabsf(a - b) < EPSILON;
+        }
+
+        bool VectorEqual(Vector3 a, Vector3 b) {
+            return FloatEqual(a.x, b.x) && FloatEqual(a.y, b.y) && FloatEqual(a.z, b.z);
+        }
+
+        bool MatrixEqual(Matrix4x4 a, Matrix4x4 b) {
+            for (int i = 0; i < 4; ++i) {
+                for (int j = 0; j < 4; ++j) {
+                    if (!FloatEqual(a.m[i][j], b.m[i][j])) return false;
+                }
+            }
+            return true;
+        }
+
+        // Helper to multiply two 4x4 matrices (row-major) if needed:
+        Matrix4x4 MultiplyMat(const Matrix4x4& A, const Matrix4x4& B) {
+            Matrix4x4 R = { 0 };
+            for (int row = 0; row < 4; ++row) {
+                for (int col = 0; col < 4; ++col) {
+                    float sum = 0.0f;
+                    for (int k = 0; k < 4; ++k) {
+                        sum += A.m[row][k] * B.m[k][col];
+                    }
+                    R.m[row][col] = sum;
+                }
+            }
+            return R;
+        }
+
+        // Identity matrix for comparison
+        Matrix4x4 IdentityMat() {
+            Matrix4x4 I = { 0 };
+            for (int i = 0; i < 4; ++i) I.m[i][i] = 1.0f;
+            return I;
+        }
+
+        TEST_METHOD(QuaternionIdentity_RotateVector)
+        {
+            // Quaternion identity should not change the vector
+            Quaternion q = Quaternion_Identity();
+            Vector3 v = { 1.23f, -4.56f, 7.89f };
+            Vector3 r = Quaternion_RotateVector(q, v);
+            Assert::IsTrue(VectorEqual(v, r), L"Identity quaternion should leave vector unchanged");
+        }
+
+        TEST_METHOD(Quaternion_FromAxisAngle_Rotation90deg)
+        {
+            // Rotate (0,0,1) around Y by +90° -> should become (1,0,0)
+            float halfPi = (float)(M_PI / 2.0);
+            Quaternion q = Quaternion_FromAxisAngle(Vector3 { 0, 1, 0 }, halfPi);
+            Vector3 v = { 0, 0, 1 };
+            Vector3 r = Quaternion_RotateVector(q, v);
+            // Expect (1, 0, ~0)
+            Assert::IsTrue(FloatEqual(r.x, 1.0f), L"X component should be ~1");
+            Assert::IsTrue(FloatEqual(r.y, 0.0f), L"Y component should be ~0");
+            Assert::IsTrue(FloatEqual(r.z, 0.0f), L"Z component should be ~0");
+        }
+
+        TEST_METHOD(Quaternion_Normalize_LengthOne)
+        {
+            // Normalize a non-unit quaternion
+            Quaternion q = { 2.0f, -3.0f, 4.0f, -1.0f };
+            Quaternion qn = Quaternion_Normalize(q);
+            float lenSq = qn.x * qn.x + qn.y * qn.y + qn.z * qn.z + qn.w * qn.w;
+            Assert::IsTrue(FloatEqual(lenSq, 1.0f), L"Normalized quaternion should have length 1");
+        }
+
+        TEST_METHOD(Quaternion_Mul_ComposeRotations)
+        {
+            // Compose two 90° yaw rotations around Y: total 180° yaw
+            float halfPi = (float)(M_PI / 2.0);
+            Quaternion q1 = Quaternion_FromAxisAngle(Vector3 { 0, 1, 0 }, halfPi);
+            Quaternion q2 = Quaternion_FromAxisAngle(Vector3 { 0, 1, 0 }, halfPi);
+            Quaternion q12 = Quaternion_Mul(q2, q1); // apply q1 then q2
+            // Apply to forward (0,0,1): after 180° yaw should be (0,0,-1)
+            Vector3 v = { 0, 0, 1 };
+            Vector3 r = Quaternion_RotateVector(q12, v);
+            Assert::IsTrue(FloatEqual(r.x, 0.0f), L"After 180° yaw, x ~ 0");
+            Assert::IsTrue(FloatEqual(r.y, 0.0f), L"After 180° yaw, y ~ 0");
+            Assert::IsTrue(FloatEqual(r.z, -1.0f), L"After 180° yaw, z ~ -1");
+        }
+
+        TEST_METHOD(Quaternion_RotateVector_ArbitraryAxis)
+        {
+            // Rotate (1,0,0) around Z by 180° -> (-1,0,0)
+            float pi = (float)M_PI;
+            Quaternion q = Quaternion_FromAxisAngle(Vector3 { 0, 0, 1 }, pi);
+            Vector3 v = { 1, 0, 0 };
+            Vector3 r = Quaternion_RotateVector(q, v);
+            Assert::IsTrue(FloatEqual(r.x, -1.0f), L"X should be ~-1");
+            Assert::IsTrue(FloatEqual(r.y, 0.0f), L"Y should be ~0");
+            Assert::IsTrue(FloatEqual(r.z, 0.0f), L"Z should be ~0");
+        }
+
+        TEST_METHOD(RotationMatrixFromQuaternion_Consistency)
+        {
+            // For a rotation quaternion q, rotating v by quaternion vs multiplying by rotation matrix should match.
+            // Test: yaw 45° around Y, pitch 30° around X (after yaw).
+            float yaw = (float)(M_PI / 4.0);
+            float pitch = (float)(M_PI / 6.0);
+            // Build quaternion: yaw then pitch
+            Quaternion qYaw = Quaternion_FromAxisAngle(Vector3 { 0, 1, 0 }, yaw);
+            Vector3 rightAfterYaw = Quaternion_RotateVector(qYaw, Vector3 { 1, 0, 0 });
+            Quaternion qPitch = Quaternion_FromAxisAngle(rightAfterYaw, pitch);
+            Quaternion q = Quaternion_Mul(qPitch, qYaw);
+            q = Quaternion_Normalize(q);
+            // Build rotation matrix from quaternion
+            Matrix4x4 m = RotationMatrixFromQuaternion(q);
+            // Test on several vectors
+            Vector3 testVecs[] = {
+                {1,0,0},
+                {0,1,0},
+                {0,0,1},
+                {1,2,3}
+            };
+            for (auto& v : testVecs) {
+                // Rotate via quaternion:
+                Vector3 rq = Quaternion_RotateVector(q, v);
+                // Rotate via matrix: use TransformVertex (assumes TransformVertex treats rotation properly)
+                Vector3 rm = TransformVertex(v, m);
+                Assert::IsTrue(VectorEqual(rq, rm), L"Quaternion vs matrix rotation should match");
+            }
+        }
+
+        TEST_METHOD(Quaternion_FromEulerYX_CorrectForward)
+        {
+            // Quaternion_FromEulerYX builds orientation from yaw (Y) then pitch (X), no roll.
+            // Base forward is (0,0,1). After yaw=90°, pitch=0, forward should be (1,0,0).
+            float yaw = (float)(M_PI / 2.0);
+            float pitch = 0.0f;
+            Quaternion q = Quaternion_FromEulerYX(yaw, pitch);
+            Vector3 fwd = Quaternion_RotateVector(q, Vector3 { 0, 0, 1 });
+            Assert::IsTrue(FloatEqual(fwd.x, 1.0f), L"Yaw 90° should point forward->(1,0,0)");
+            Assert::IsTrue(FloatEqual(fwd.y, 0.0f), L"Forward Y should be 0");
+            Assert::IsTrue(FloatEqual(fwd.z, 0.0f), L"Forward Z should be 0");
+
+            // Now test pitch only: yaw=0, pitch=90° -> forward should be (0,1,0)
+            yaw = 0.0f;
+            pitch = (float)(M_PI / 2.0);
+            q = Quaternion_FromEulerYX(yaw, pitch);
+            fwd = Quaternion_RotateVector(q, Vector3 { 0, 0, 1 });
+            Assert::IsTrue(FloatEqual(fwd.x, 0.0f), L"Pitch 90°: X ~ 0");
+            Assert::IsTrue(FloatEqual(fwd.y, 1.0f), L"Pitch 90°: Y ~ 1");
+            Assert::IsTrue(FloatEqual(fwd.z, 0.0f), L"Pitch 90°: Z ~ 0");
+        }
+
+        TEST_METHOD(RotationMatrixFromQuaternionInverse_InverseOfRotation)
+        {
+            // For a quaternion q, M = RotationMatrixFromQuaternion(q), Minv = RotationMatrixFromQuaternionInverse(q)
+            // Then M * Minv ≈ I, and rotating a vector by q then applying Minv should return original.
+            // Build a random rotation: yaw=30°, pitch=45°
+            float yaw = (float)(M_PI / 6.0);
+            float pitch = (float)(M_PI / 4.0);
+            Quaternion qYaw = Quaternion_FromAxisAngle(Vector3 { 0, 1, 0 }, yaw);
+            Vector3 rightAfterYaw = Quaternion_RotateVector(qYaw, Vector3 { 1, 0, 0 });
+            Quaternion qPitch = Quaternion_FromAxisAngle(rightAfterYaw, pitch);
+            Quaternion q = Quaternion_Mul(qPitch, qYaw);
+            q = Quaternion_Normalize(q);
+
+            Matrix4x4 M = RotationMatrixFromQuaternion(q);
+            Matrix4x4 Minv = RotationMatrixFromQuaternionInverse(q);
+            Matrix4x4 I = MultiplyMat(M, Minv);
+            Matrix4x4 Id = IdentityMat();
+            Assert::IsTrue(MatrixEqual(I, Id), L"Rotation matrix * its inverse should be identity");
+
+            // Test on a vector
+            Vector3 v = { 5.0f, -3.0f, 2.0f };
+            // Rotate by quaternion, then apply inverse matrix
+            Vector3 r1 = Quaternion_RotateVector(q, v);
+            Vector3 r2 = TransformVertex(r1, Minv);
+            Assert::IsTrue(VectorEqual(v, r2), L"Applying rotation then inverse should return original");
+        }
+
+        TEST_METHOD(Quaternion_FromMatrix_RoundTrip)
+        {
+            // Build a quaternion: yaw + pitch
+            float yaw = (float)(M_PI / 3.0);   // 60°
+            float pitch = (float)(M_PI / 8.0); // 22.5°
+
+            // Construct original quaternion
+            Quaternion qYaw = Quaternion_FromAxisAngle(Vector3{ 0, 1, 0 }, yaw);
+            Vector3 rightAfterYaw = Quaternion_RotateVector(qYaw, Vector3{ 1, 0, 0 });
+            Quaternion qPitch = Quaternion_FromAxisAngle(rightAfterYaw, pitch);
+            Quaternion q = Quaternion_Normalize(Quaternion_Mul(qPitch, qYaw));
+
+            // Create rotation matrix
+            Matrix4x4 M = RotationMatrixFromQuaternion(q);
+
+            // Convert matrix back to quaternion
+            Quaternion q2 = Quaternion_Normalize(Quaternion_FromMatrix(M));
+
+            // Compare by rotating a test vector
+            Vector3 testVec = { 1.0f, 2.0f, 3.0f };
+            Vector3 r1 = Quaternion_RotateVector(q, testVec);
+            Vector3 r2 = Quaternion_RotateVector(q2, testVec);
+
+            // Allow a small epsilon error margin
+            float epsilon = 1e-5f;
+            bool close = fabsf(r1.x - r2.x) < epsilon &&
+                fabsf(r1.y - r2.y) < epsilon &&
+                fabsf(r1.z - r2.z) < epsilon;
+
+            Logger::WriteMessage(L"Original quaternion:");
+            std::wstring qStr = std::to_wstring(q.x) + L"," + std::to_wstring(q.y) + L"," + std::to_wstring(q.z) + L"," + std::to_wstring(q.w);
+            Logger::WriteMessage(qStr.c_str());
+
+            Logger::WriteMessage(L"Extracted quaternion:");
+            std::wstring q2Str = std::to_wstring(q2.x) + L"," + std::to_wstring(q2.y) + L"," + std::to_wstring(q2.z) + L"," + std::to_wstring(q2.w);
+            Logger::WriteMessage(q2Str.c_str());
+
+            Logger::WriteMessage(L"Rotated vectors:");
+            std::wstring r1Str = std::to_wstring(r1.x) + L"," + std::to_wstring(r1.y) + L"," + std::to_wstring(r1.z);
+            Logger::WriteMessage(r1Str.c_str());
+            std::wstring r2Str = std::to_wstring(r2.x) + L"," + std::to_wstring(r2.y) + L"," + std::to_wstring(r2.z);
+            Logger::WriteMessage(r2Str.c_str());
+
+            Assert::IsTrue(close, L"Quaternion from matrix should rotate vector same as original quaternion");
         }
     };
 }

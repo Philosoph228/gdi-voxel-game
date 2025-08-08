@@ -1,5 +1,7 @@
 ﻿#define NOMINMAX
 #include <windows.h>
+
+#define _USE_MATH_DEFINES
 #include <math.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -50,10 +52,44 @@ int FloorDiv(int a, int b)
 float Frac(float x) {
     return x - floorf(x);
 }
+
+/**
+ * @brief Clamps a float value to the specified [min, max] range.
+ *
+ * @param x The value to clamp.
+ * @param min The lower bound.
+ * @param max The upper bound.
+ * @return The clamped value.
+ */
+float clamp(float x, float min, float max) {
+    if (x < min) return min;
+    if (x > max) return max;
+    return x;
+}
 #endif  /* COMMON */
 
 /******************************** VECTOR MATH *********************************/
 #if 1
+/**
+ * @brief Computes the cross product of two 3D vectors.
+ *
+ * Given two input vectors `a` and `b`, this function returns a new vector
+ * that is perpendicular (orthogonal) to both `a` and `b`, following the
+ * right-hand rule.
+ *
+ * The cross product is defined as:
+ *   res.x = a.y * b.z - a.z * b.y
+ *   res.y = a.z * b.x - a.x * b.z
+ *   res.z = a.x * b.y - a.y * b.x
+ *
+ * @param a The first input 3D vector.
+ * @param b The second input 3D vector.
+ * @return A new Vector3 that is the cross product of `a` and `b`.
+ *
+ * @note The cross product is essential in graphics and physics for computing
+ *       surface normals, determining orientation, torque, and constructing
+ *       orthonormal bases in 3D space.
+ */
 Vector3 CrossProduct(Vector3 a, Vector3 b) {
     Vector3 res;
     res.x = a.y * b.z - a.z * b.y;
@@ -62,7 +98,23 @@ Vector3 CrossProduct(Vector3 a, Vector3 b) {
     return res;
 }
 
-// Vector3 addition: result = a + b
+/**
+ * @brief Adds two 3D vectors component-wise.
+ *
+ * This function performs a component-wise addition of two 3D vectors `a` and `b`,
+ * returning a new vector where each component is the sum of the corresponding components
+ * of `a` and `b`:
+ *   result.x = a.x + b.x
+ *   result.y = a.y + b.y
+ *   result.z = a.z + b.z
+ *
+ * @param a The first input vector.
+ * @param b The second input vector.
+ * @return A new Vector3 representing the sum of `a` and `b`.
+ *
+ * @note Vector addition is a fundamental operation in graphics and physics, commonly used
+ *       in position updates, velocity integration, and geometric computations.
+ */
 Vector3 Add(Vector3 a, Vector3 b) {
     return (Vector3) {
         a.x + b.x,
@@ -71,12 +123,44 @@ Vector3 Add(Vector3 a, Vector3 b) {
     };
 }
 
+/**
+ * @brief Subtracts one 3D vector from another component-wise.
+ *
+ * This function computes the difference between two 3D vectors `a` and `b`
+ * by subtracting each component of `b` from the corresponding component of `a`:
+ *   result.x = a.x - b.x
+ *   result.y = a.y - b.y
+ *   result.z = a.z - b.z
+ *
+ * @param a The vector to subtract from (minuend).
+ * @param b The vector to subtract (subtrahend).
+ * @return A new Vector3 representing the component-wise difference `a - b`.
+ *
+ * @note Vector subtraction is used in calculating direction vectors, offsets,
+ *       relative positions, and input deltas in graphics and simulation logic.
+ */
 Vector3 Subtract(Vector3 a, Vector3 b) {
     Vector3 res = { a.x - b.x, a.y - b.y, a.z - b.z };
     return res;
 }
 
-// Vector3 scaling: result = v * s
+/**
+ * @brief Scales a 3D vector by a scalar value.
+ *
+ * This function multiplies each component of the vector `v` by the scalar `s`,
+ * returning a new vector that points in the same (or opposite) direction but
+ * with its magnitude scaled:
+ *   result.x = v.x * s
+ *   result.y = v.y * s
+ *   result.z = v.z * s
+ *
+ * @param v The input vector to be scaled.
+ * @param s The scalar value to scale the vector by.
+ * @return A new Vector3 representing the scaled vector.
+ *
+ * @note Vector scaling is used in transformations, movement simulation,
+ *       direction weighting, and projection calculations.
+ */
 Vector3 Scale(Vector3 v, float s) {
     return (Vector3) {
         v.x* s,
@@ -85,16 +169,62 @@ Vector3 Scale(Vector3 v, float s) {
     };
 }
 
+/**
+ * @brief Computes the dot product of two 3D vectors.
+ *
+ * The dot product is a scalar value that measures the cosine of the angle
+ * between two vectors and the product of their magnitudes. It is defined as:
+ *   dot = a.x * b.x + a.y * b.y + a.z * b.z
+ *
+ * @param a The first input vector.
+ * @param b The second input vector.
+ * @return The dot product of vectors `a` and `b`.
+ *
+ * @note The dot product is widely used in graphics and physics to:
+ *       - Determine angle similarity or orthogonality
+ *       - Project one vector onto another
+ *       - Compute lighting (e.g., Lambertian reflectance)
+ */
 float DotProduct(Vector3 a, Vector3 b) {
     return a.x * b.x + a.y * b.y + a.z * b.z;
 }
 
-// Вспомогательная функция для длины вектора
+/**
+ * @brief Computes the length (magnitude) of a 3D vector.
+ *
+ * This function calculates the Euclidean norm (L2 norm) of the vector `v` using the formula:
+ *   length = sqrt(v.x² + v.y² + v.z²)
+ *
+ * @param v The input vector.
+ * @return The scalar length (magnitude) of the vector `v`.
+ *
+ * @note This is commonly used in normalization, distance calculations, and
+ *       determining vector magnitudes in physics and graphics simulations.
+ */
 float VectorLength(Vector3 v) {
     return sqrtf(v.x * v.x + v.y * v.y + v.z * v.z);
 }
 
-// Нормализация вектора
+/**
+ * @brief Returns a normalized (unit length) version of a 3D vector.
+ *
+ * This function scales the input vector `v` so that it has a length of 1,
+ * preserving its direction. If the vector is very close to zero length
+ * (i.e., below a small threshold), the original vector is returned unmodified
+ * to avoid division by zero.
+ *
+ * The normalization is performed as:
+ *   v.x /= length;
+ *   v.y /= length;
+ *   v.z /= length;
+ *
+ * @param v The input vector to normalize.
+ * @return A normalized Vector3 (unit length) if the input is non-zero;
+ *         otherwise, the original vector.
+ *
+ * @note Normalized vectors are commonly used to represent directions,
+ *       and are critical in lighting calculations, physics, and camera control.
+ */
 Vector3 Normalize(Vector3 v) {
     float len = sqrtf(v.x * v.x + v.y * v.y + v.z * v.z);
     if (len > 1e-6f) {
@@ -105,6 +235,26 @@ Vector3 Normalize(Vector3 v) {
     return v;
 }
 
+/**
+ * @brief Multiplies a 4x4 matrix by a 4D vector.
+ *
+ * This function performs standard matrix-vector multiplication using row-major order:
+ *   r = M * v
+ * where `M` is a 4x4 transformation matrix and `v` is a 4D vector. The resulting vector `r`
+ * is computed as:
+ *   r.x = m[0][0]*v.x + m[0][1]*v.y + m[0][2]*v.z + m[0][3]*v.w
+ *   r.y = m[1][0]*v.x + m[1][1]*v.y + m[1][2]*v.z + m[1][3]*v.w
+ *   r.z = m[2][0]*v.x + m[2][1]*v.y + m[2][2]*v.z + m[2][3]*v.w
+ *   r.w = m[3][0]*v.x + m[3][1]*v.y + m[3][2]*v.z + m[3][3]*v.w
+ *
+ * @param m The 4x4 transformation matrix.
+ * @param v The input 4D vector to be transformed.
+ * @return The transformed 4D vector.
+ *
+ * @note This function is essential for performing transformations in 3D graphics,
+ *       including translation, rotation, scaling, and perspective projection. It
+ *       works in homogeneous coordinates and is used heavily in vertex shaders.
+ */
 Vector4 MultiplyMatrixVector(Matrix4x4 m, Vector4 v) {
     Vector4 r;
     r.x = m.m[0][0] * v.x + m.m[0][1] * v.y + m.m[0][2] * v.z + m.m[0][3] * v.w;
@@ -114,6 +264,38 @@ Vector4 MultiplyMatrixVector(Matrix4x4 m, Vector4 v) {
     return r;
 }
 
+/**
+ * @brief Creates a perspective projection matrix.
+ *
+ * This function generates a right-handed perspective projection matrix based on the
+ * provided field of view, aspect ratio, and near/far clipping planes. It maps 3D points
+ * into normalized device coordinates (NDC) suitable for rasterization.
+ *
+ * The resulting matrix has the form:
+ * ```
+ * [ f/aspect   0        0                          0 ]
+ * [    0       f        0                          0 ]
+ * [    0       0   (n+f)/(n−f)    (2nf)/(n−f)       ]
+ * [    0       0       −1                          0 ]
+ * ```
+ * where:
+ *   - `f = 1 / tan(fov / 2)`
+ *   - `n` = near plane
+ *   - `f` = far plane
+ *
+ * @param fovRadians Field of view in radians (vertical).
+ * @param aspect Aspect ratio of the viewport (width / height).
+ * @param nearPlane Distance to the near clipping plane (> 0).
+ * @param farPlane Distance to the far clipping plane (> nearPlane).
+ * @return A 4x4 Matrix4x4 representing the perspective projection transformation.
+ *
+ * @note This is a core operation in 3D rendering pipelines, used to simulate
+ *       depth and field of view in a camera. It's typically applied to
+ *       world-space or view-space coordinates before rasterization.
+ *
+ * @warning The function assumes a right-handed coordinate system and that
+ *          `nearPlane != farPlane`.
+ */
 Matrix4x4 PerspectiveMatrix(float fovRadians, float aspect, float nearPlane, float farPlane) {
     float f = 1.0f / tanf(fovRadians * 0.5f);
     float rangeInv = 1.0f / (nearPlane - farPlane); // note the order
@@ -129,7 +311,29 @@ Matrix4x4 PerspectiveMatrix(float fovRadians, float aspect, float nearPlane, flo
     return mat;
 }
 
-// Backface culling
+/**
+ * @brief Determines if a triangle is front-facing relative to the camera.
+ *
+ * This function checks whether a triangle, defined by three 3D vertices, is
+ * facing toward the camera. It uses the surface normal (via cross product)
+ * and compares it with the camera's viewing direction using the dot product.
+ *
+ * - If the dot product between the triangle's normal and the view vector is positive,
+ *   the triangle is considered front-facing (visible).
+ * - If the dot product is zero or negative, the triangle is considered back-facing
+ *   (not visible under back-face culling).
+ *
+ * @param pts Array of three Vector3 vertices representing the triangle.
+ * @param cameraPos The camera's position in world space.
+ * @return `true` if the triangle is front-facing (visible), `false` otherwise.
+ *
+ * @note This is typically used in software rasterizers or custom renderers for
+ *       implementing back-face culling, which improves performance by not rendering
+ *       triangles facing away from the camera.
+ *
+ * @warning Assumes the vertices are in **counter-clockwise (CCW)** winding order
+ *          when viewed from the front.
+ */
 bool IsTriangleVisible(Vector3* pts, Vector3 cameraPos)
 {
     Vector3 v0v1 = Subtract(pts[1], pts[0]);
@@ -143,7 +347,37 @@ bool IsTriangleVisible(Vector3* pts, Vector3 cameraPos)
     return dot > 0.0f;  // front-facing if dot is positive
 }
 
-// Вращение вершины по углам ax и ay
+/**
+ * @brief Rotates a 3D vertex around the X and Y axes.
+ *
+ * This function applies two sequential rotations to the input 3D vector `v`:
+ * - First, it rotates the vector around the X-axis by angle `ax` (in radians).
+ * - Then, it rotates the result around the Y-axis by angle `ay` (in radians).
+ *
+ * The rotation is applied in the following order:
+ *   1. X-axis rotation:
+ *      ```
+ *      y' = y * cos(ax) - z * sin(ax)
+ *      z' = y * sin(ax) + z * cos(ax)
+ *      ```
+ *   2. Y-axis rotation:
+ *      ```
+ *      x' = x * cos(ay) + z * sin(ay)
+ *      z' = -x * sin(ay) + z * cos(ay)
+ *      ```
+ *
+ * @param v The input vector to rotate.
+ * @param ax Rotation angle around the X-axis in radians.
+ * @param ay Rotation angle around the Y-axis in radians.
+ * @return The rotated Vector3.
+ *
+ * @note This function is useful for manually transforming points in 3D space
+ *       without using full transformation matrices—often used in simple engines,
+ *       debugging, or custom procedural geometry.
+ *
+ * @warning This does not perform rotation around the Z-axis. Use a full rotation
+ *          matrix or apply `RotationZ()` if needed.
+ */
 Vector3 RotateVertex(Vector3 v, float ax, float ay) {
     Vector3 res = v;
 
@@ -166,7 +400,33 @@ Vector3 RotateVertex(Vector3 v, float ax, float ay) {
     return res;
 }
 
-// Вычисление нормали к треугольнику по трём вершинам (в мировых координатах)
+/**
+ * @brief Computes the surface normal of a triangle defined by three 3D points.
+ *
+ * Given three points `a`, `b`, and `c` in 3D space, this function computes the
+ * triangle's surface normal using the cross product of the edges `ab` and `ac`:
+ *
+ * ```
+ *   ab = b - a
+ *   ac = c - a
+ *   normal = normalize(cross(ab, ac))
+ * ```
+ *
+ * If the resulting normal vector is too close to zero (i.e., the triangle is
+ * degenerate or nearly flat), the function returns the zero vector `{0, 0, 0}`
+ * instead of attempting to normalize it.
+ *
+ * @param a The first vertex of the triangle.
+ * @param b The second vertex of the triangle.
+ * @param c The third vertex of the triangle.
+ * @return A normalized surface normal vector, or zero vector if degenerate.
+ *
+ * @note This is a critical function in 3D rendering and lighting. Surface normals
+ *       are used in shading (e.g., Lambert, Phong), back-face culling, and physics.
+ *
+ * @warning Degenerate triangles (very small area) produce invalid normals.
+ *          This function guards against dividing by zero in such cases.
+ */
 Vector3 ComputeNormal(Vector3 a, Vector3 b, Vector3 c) {
     Vector3 ab = Subtract(b, a);
     Vector3 ac = Subtract(c, a);
@@ -179,6 +439,26 @@ Vector3 ComputeNormal(Vector3 a, Vector3 b, Vector3 c) {
     return Normalize(normal);
 }
 
+/**
+ * @brief Constructs a 4x4 identity matrix.
+ *
+ * An identity matrix is a special matrix where all diagonal elements are 1 and all
+ * off-diagonal elements are 0. It represents a "no transformation" state in linear algebra,
+ * meaning it leaves vectors unchanged when multiplied:
+ *
+ * ```
+ * [ 1  0  0  0 ]
+ * [ 0  1  0  0 ]
+ * [ 0  0  1  0 ]
+ * [ 0  0  0  1 ]
+ * ```
+ *
+ * @return A 4x4 identity matrix.
+ *
+ * @note The identity matrix is the neutral element for matrix multiplication. It's
+ *       commonly used as the starting point when building transformation matrices for
+ *       translation, rotation, scaling, etc.
+ */
 Matrix4x4 IdentityMatrix()
 {
     Matrix4x4 mat = { 0 };
@@ -187,6 +467,28 @@ Matrix4x4 IdentityMatrix()
     return mat;
 }
 
+/**
+ * @brief Creates a 4x4 translation matrix for 3D transformations.
+ *
+ * This function constructs a matrix that translates (moves) 3D points by the given
+ * `x`, `y`, and `z` offsets when applied to a position vector in homogeneous coordinates.
+ *
+ * The resulting matrix has the form:
+ * ```
+ * [ 1  0  0  x ]
+ * [ 0  1  0  y ]
+ * [ 0  0  1  z ]
+ * [ 0  0  0  1 ]
+ * ```
+ *
+ * @param x Translation along the X-axis.
+ * @param y Translation along the Y-axis.
+ * @param z Translation along the Z-axis.
+ * @return A 4x4 Matrix4x4 representing the translation transformation.
+ *
+ * @note Translation matrices are used to move objects or camera positions in world space.
+ *       They can be combined with scaling and rotation matrices to form composite transforms.
+ */
 Matrix4x4 TranslationMatrix(float x, float y, float z) {
     Matrix4x4 m = IdentityMatrix();
     m.m[0][3] = x;
@@ -195,6 +497,29 @@ Matrix4x4 TranslationMatrix(float x, float y, float z) {
     return m;
 }
 
+/**
+ * @brief Creates a 4x4 scaling matrix for 3D transformations.
+ *
+ * This function constructs a matrix that scales objects along the X, Y, and Z axes
+ * by the specified factors `sx`, `sy`, and `sz`, respectively. When applied to a
+ * position vector in homogeneous coordinates, this matrix scales the vector accordingly.
+ *
+ * The resulting matrix has the form:
+ * ```
+ * [ sx  0   0   0 ]
+ * [ 0   sy  0   0 ]
+ * [ 0   0   sz  0 ]
+ * [ 0   0   0   1 ]
+ * ```
+ *
+ * @param sx Scale factor along the X-axis.
+ * @param sy Scale factor along the Y-axis.
+ * @param sz Scale factor along the Z-axis.
+ * @return A 4x4 Matrix4x4 representing the scaling transformation.
+ *
+ * @note Scaling matrices are typically combined with translation and rotation matrices
+ *       to build full transformation pipelines for object manipulation in 3D space.
+ */
 Matrix4x4 ScalingMatrix(float sx, float sy, float sz) {
     Matrix4x4 mat = { 0 };
     mat.m[0][0] = sx;
@@ -204,6 +529,27 @@ Matrix4x4 ScalingMatrix(float sx, float sy, float sz) {
     return mat;
 }
 
+/**
+ * @brief Creates a 4x4 matrix for rotation around the X-axis.
+ *
+ * This function generates a matrix that rotates points around the X-axis
+ * by a given angle in radians. It preserves the X component and rotates
+ * the Y and Z components using standard 2D rotation formulas.
+ *
+ * The resulting matrix has the form:
+ * ```
+ * [ 1   0    0   0 ]
+ * [ 0  cos  sin  0 ]
+ * [ 0 −sin  cos  0 ]
+ * [ 0   0    0   1 ]
+ * ```
+ *
+ * @param angleRad Rotation angle in radians.
+ * @return A 4x4 Matrix4x4 that performs rotation around the X-axis.
+ *
+ * @note This is commonly used in 3D graphics to rotate objects or cameras
+ *       around the horizontal (X) axis, such as for pitch in first-person view.
+ */
 Matrix4x4 RotationX(float angleRad) {
     Matrix4x4 mat = IdentityMatrix();
     float c = cosf(angleRad);
@@ -215,17 +561,61 @@ Matrix4x4 RotationX(float angleRad) {
     return mat;
 }
 
+/**
+ * @brief Creates a 4x4 matrix for rotation around the Y-axis.
+ *
+ * This function generates a matrix that performs a rotation around the Y-axis
+ * by the specified angle in radians. It preserves the Y component while rotating
+ * the X and Z components using standard 2D rotation in the XZ plane.
+ *
+ * The resulting matrix has the form:
+ * ```
+ * [  cos  0  -sin  0 ]
+ * [   0   1    0   0 ]
+ * [  sin  0   cos  0 ]
+ * [   0   0    0   1 ]
+ * ```
+ *
+ * @param angleRad Rotation angle in radians.
+ * @return A 4x4 Matrix4x4 that performs rotation around the Y-axis.
+ *
+ * @note Rotation around the Y-axis is commonly used to simulate yaw (left/right turning)
+ *       in camera systems and to rotate objects horizontally in world space.
+ */
 Matrix4x4 RotationY(float angleRad) {
     Matrix4x4 mat = IdentityMatrix();
     float c = cosf(angleRad);
     float s = sinf(angleRad);
+
     mat.m[0][0] = c;
-    mat.m[0][2] = -s;
-    mat.m[2][0] = s;
+    mat.m[0][2] = s;
+    mat.m[2][0] = -s;
     mat.m[2][2] = c;
+
     return mat;
 }
 
+/**
+ * @brief Creates a 4x4 matrix for rotation around the Z-axis.
+ *
+ * This function generates a matrix that performs a counter-clockwise rotation
+ * around the Z-axis by the given angle in radians. It rotates points in the XY plane
+ * while preserving the Z component.
+ *
+ * The resulting matrix has the form:
+ * ```
+ * [  cos  sin   0   0 ]
+ * [ -sin  cos   0   0 ]
+ * [   0    0    1   0 ]
+ * [   0    0    0   1 ]
+ * ```
+ *
+ * @param angleRad Rotation angle in radians.
+ * @return A 4x4 Matrix4x4 that performs rotation around the Z-axis.
+ *
+ * @note Rotation around the Z-axis is commonly used to simulate roll or
+ *       to rotate 2D geometry embedded in 3D space.
+ */
 Matrix4x4 RotationZ(float angleRad) {
     Matrix4x4 mat = IdentityMatrix();
     float c = cosf(angleRad);
@@ -237,6 +627,26 @@ Matrix4x4 RotationZ(float angleRad) {
     return mat;
 }
 
+/**
+ * @brief Multiplies two 4x4 matrices.
+ *
+ * This function performs standard matrix multiplication of two 4x4 matrices `a` and `b`,
+ * producing a new matrix `result = a * b`. The multiplication is done in row-major order,
+ * where each element at position (row, col) is computed as the dot product of the `row`
+ * from matrix `a` and the `col` from matrix `b`:
+ *
+ * ```
+ * result[row][col] = Σ (a[row][k] * b[k][col]) for k = 0 to 3
+ * ```
+ *
+ * @param a The left-hand side matrix.
+ * @param b The right-hand side matrix.
+ * @return The product of matrices `a` and `b`.
+ *
+ * @note Matrix multiplication is a core operation in 3D graphics pipelines,
+ *       used to combine transformation matrices (e.g., model, view, projection).
+ *       The order of multiplication matters: `a * b != b * a`.
+ */
 Matrix4x4 MatrixMultiply(Matrix4x4 a, Matrix4x4 b) {
     Matrix4x4 result = { 0 };
     for (int row = 0; row < 4; ++row) {
@@ -249,19 +659,90 @@ Matrix4x4 MatrixMultiply(Matrix4x4 a, Matrix4x4 b) {
     return result;
 }
 
+/**
+ * @brief Transforms a 3D position vector using a 4x4 matrix (ignoring perspective).
+ *
+ * This function applies a 4x4 transformation matrix `m` to a 3D vector `v`, treating `v` as a position
+ * with an implicit w = 1 (i.e., using homogeneous coordinates). The matrix is applied in **column-major order**
+ * assuming affine transformations (rotation, scale, translation), but **without perspective division**.
+ *
+ * The transformation is computed as:
+ * ```
+ * r.x = v.x * m[0][0] + v.y * m[1][0] + v.z * m[2][0] + m[3][0]
+ * r.y = v.x * m[0][1] + v.y * m[1][1] + v.z * m[2][1] + m[3][1]
+ * r.z = v.x * m[0][2] + v.y * m[1][2] + v.z * m[2][2] + m[3][2]
+ * ```
+ *
+ * @param v The input 3D position vector.
+ * @param m The transformation matrix to apply.
+ * @return The transformed 3D vector.
+ *
+ * @note This is used for transforming points in world, view, or object space when
+ *       perspective is not yet applied. For full 3D pipeline use, consider using
+ *       `TransformVertex4()` and performing perspective division afterward.
+ *
+ * @warning This function does not include the w-component or perspective divide,
+ *          and should not be used for camera projection directly.
+ */
 Vector3 TransformVertex(Vector3 v, Matrix4x4 m) {
     Vector3 r;
-    r.x = v.x * m.m[0][0] + v.y * m.m[1][0] + v.z * m.m[2][0] + m.m[3][0];
-    r.y = v.x * m.m[0][1] + v.y * m.m[1][1] + v.z * m.m[2][1] + m.m[3][1];
-    r.z = v.x * m.m[0][2] + v.y * m.m[1][2] + v.z * m.m[2][2] + m.m[3][2];
+    r.x = m.m[0][0] * v.x + m.m[0][1] * v.y + m.m[0][2] * v.z + m.m[0][3];
+    r.y = m.m[1][0] * v.x + m.m[1][1] * v.y + m.m[1][2] * v.z + m.m[1][3];
+    r.z = m.m[2][0] * v.x + m.m[2][1] * v.y + m.m[2][2] * v.z + m.m[2][3];
     return r;
 }
 
+/**
+ * @brief Transforms a 3D vector into 4D clip space using a 4x4 matrix.
+ *
+ * This function extends the input 3D vector `v` to homogeneous coordinates
+ * by setting `w = 1.0`, then multiplies it by the provided transformation
+ * matrix `m`. The result is a 4D vector typically used for projection and
+ * frustum clipping.
+ *
+ * This operation is equivalent to:
+ * ```
+ * Vector4 in = { v.x, v.y, v.z, 1.0f };
+ * return MultiplyMatrixVector(m, in);
+ * ```
+ *
+ * @param v The input 3D position vector.
+ * @param m The 4x4 transformation matrix (model/view/projection).
+ * @return A Vector4 representing the transformed vertex in clip space.
+ *
+ * @note This is commonly used as the final transformation step before
+ *       perspective division and viewport mapping in a 3D rendering pipeline.
+ */
 Vector4 TransformVertex4(Vector3 v, Matrix4x4 m) {
     Vector4 in = { v.x, v.y, v.z, 1.0f };
     return MultiplyMatrixVector(m, in);
 }
 
+/**
+ * @brief Constructs a view matrix that positions and orients a camera in 3D space.
+ *
+ * This function builds a right-handed "look-at" view matrix that transforms world-space
+ * coordinates into view-space coordinates based on a camera positioned at `eye`,
+ * looking toward `target`, with the `up` vector defining the vertical orientation.
+ *
+ * The resulting matrix orients the camera such that:
+ * - The forward (−Z) axis points from `eye` to `target`
+ * - The right (+X) axis is perpendicular to `forward` and `up`
+ * - The up (+Y) axis is perpendicular to both
+ *
+ * It is mathematically equivalent to `view = inverse(cameraTransformMatrix)`.
+ *
+ * @param eye The position of the camera.
+ * @param target The point the camera is looking at.
+ * @param up The up direction (usually {0,1,0}).
+ * @return A Matrix4x4 that transforms world-space to camera (view) space.
+ *
+ * @note This function is fundamental in camera setup for rendering systems,
+ *       especially in software or OpenGL-style pipelines.
+ *
+ * @warning Assumes that `eye != target` and that `up` is not colinear with the
+ *          view direction.
+ */
 Matrix4x4 LookAt(Vector3 eye, Vector3 target, Vector3 up) {
     // 1) Compute camera axes in world‐space
     //    We want a right‐handed coordinate frame where:
@@ -304,6 +785,31 @@ Matrix4x4 LookAt(Vector3 eye, Vector3 target, Vector3 up) {
     return view;
 }
 
+/**
+ * @brief Computes barycentric coordinates of a point within a triangle.
+ *
+ * This function calculates the barycentric weights (λ₁, λ₂, λ₃) for a point `p`
+ * with respect to a triangle defined by vertices `a`, `b`, and `c` in 2D space.
+ * These weights represent the contribution of each vertex to the point's position,
+ * and they satisfy:
+ * ```
+ *   p = λ₁ * a + λ₂ * b + λ₃ * c
+ *   λ₁ + λ₂ + λ₃ = 1
+ * ```
+ *
+ * @param p The 2D point to evaluate.
+ * @param a First vertex of the triangle.
+ * @param b Second vertex of the triangle.
+ * @param c Third vertex of the triangle.
+ * @return A Barycentric struct containing λ₁, λ₂, and λ₃.
+ *
+ * @note Barycentric coordinates are used for:
+ *       - Interpolating values (UVs, colors, normals)
+ *       - Point-in-triangle tests
+ *       - Perspective-correct rasterization
+ *
+ * @warning Degenerate triangles (zero area) can result in invalid barycentric values.
+ */
 Barycentric ComputeBarycentrics(Vector2 p, Vector2 a, Vector2 b, Vector2 c) {
     float denom = (b.y - c.y) * (a.x - c.x) + (c.x - b.x) * (a.y - c.y);
     if (fabsf(denom) < 1e-6f) {
@@ -315,9 +821,36 @@ Barycentric ComputeBarycentrics(Vector2 p, Vector2 a, Vector2 b, Vector2 c) {
     return (Barycentric) { l1, l2, l3 };
 }
 
+/**
+ * @brief Interpolates a UV coordinate using perspective-correct barycentric weights.
+ *
+ * This function performs perspective-correct interpolation of texture coordinates (UVs)
+ * across a triangle. It uses precomputed barycentric weights and the inverse W values
+ * from each vertex to correct for distortion caused by perspective projection.
+ *
+ * The interpolation is calculated as:
+ * ```
+ *   invW = λ₁ * invW₀ + λ₂ * invW₁ + λ₃ * invW₂
+ *   u = (λ₁ * uv₀.x * invW₀ + λ₂ * uv₁.x * invW₁ + λ₃ * uv₂.x * invW₂) / invW
+ *   v = (λ₁ * uv₀.y * invW₀ + λ₂ * uv₁.y * invW₁ + λ₃ * uv₂.y * invW₂) / invW
+ * ```
+ *
+ * @param uvs Array of 3 UV coordinates at triangle vertices.
+ * @param invWs Array of 1/W values at each vertex (for perspective correction).
+ * @param bary Pointer to the barycentric coordinates for the pixel.
+ * @return A 2D vector containing the interpolated UV coordinate.
+ *
+ * @note This is essential for accurate texture sampling in rasterization,
+ *       especially when dealing with large perspective distortions.
+ *
+ * @warning If `invW` is near zero, the function may return (0, 0) or an average UV
+ *          depending on implementation, to avoid division by zero.
+ */
 Vector2 InterpolateUV(Vector2 uvs[3], float invWs[3], Barycentric* bary)
 {
     float invW = bary->lambda1 * invWs[0] + bary->lambda2 * invWs[1] + bary->lambda3 * invWs[2];
+    if (invW < 1e-6f) invW = 1e-6f;
+
     float u = (bary->lambda1 * uvs[0].x * invWs[0] +
         bary->lambda2 * uvs[1].x * invWs[1] +
         bary->lambda3 * uvs[2].x * invWs[2]) / invW;
@@ -329,6 +862,222 @@ Vector2 InterpolateUV(Vector2 uvs[3], float invWs[3], Barycentric* bary)
     return (Vector2) { u, v };
 }
 
+/// Identity quaternion (no rotation)
+Quaternion Quaternion_Identity() {
+    return (Quaternion) { 0, 0, 0, 1 };
+}
+
+/// Creates a quaternion from axis-angle (radians)
+Quaternion Quaternion_FromAxisAngle(Vector3 axis, float angleRad) {
+    Vector3 n = Normalize(axis);
+    float half = angleRad * 0.5f;
+    float s = sinf(half);
+    return (Quaternion) {
+        n.x* s,
+            n.y* s,
+            n.z* s,
+            cosf(half)
+    };
+}
+
+/// Normalizes a quaternion
+Quaternion Quaternion_Normalize(Quaternion q) {
+    float len = sqrtf(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
+    if (len > 1e-6f) {
+        float inv = 1.0f / len;
+        q.x *= inv; q.y *= inv; q.z *= inv; q.w *= inv;
+    }
+    return q;
+}
+
+/// Multiplies two quaternions: q1 * q2 (composition of rotation)
+Quaternion Quaternion_Mul(Quaternion a, Quaternion b) {
+    return (Quaternion) {
+        a.w* b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+            a.w* b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+            a.w* b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+            a.w* b.w - a.x * b.x - a.y * b.y - a.z * b.z
+    };
+}
+
+/// Rotates a vector by a quaternion
+Vector3 Quaternion_RotateVector(Quaternion q, Vector3 v) {
+    Quaternion vq = { v.x, v.y, v.z, 0 };
+    Quaternion inv = { -q.x, -q.y, -q.z, q.w }; // inverse for unit quaternion
+    Quaternion res = Quaternion_Mul(Quaternion_Mul(q, vq), inv);
+    return (Vector3) { res.x, res.y, res.z };
+}
+
+Quaternion Quaternion_Slerp(Quaternion a, Quaternion b, float t) {
+    float dot = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
+    if (dot < 0.0f) {
+        b.x = -b.x; b.y = -b.y; b.z = -b.z; b.w = -b.w;
+        dot = -dot;
+    }
+
+    const float EPSILON = 1e-5f;
+    if (dot > 1.0f - EPSILON) {
+        // Linear interpolation for near-identical quaternions
+        return Quaternion_Normalize((Quaternion) {
+            a.x + t * (b.x - a.x),
+                a.y + t * (b.y - a.y),
+                a.z + t * (b.z - a.z),
+                a.w + t * (b.w - a.w)
+        });
+    }
+
+    float theta0 = acosf(dot);
+    float sinTheta = sinf(theta0);
+    float theta = theta0 * t;
+
+    float s0 = cosf(theta) - dot * sinf(theta) / sinTheta;
+    float s1 = sinf(theta) / sinTheta;
+
+    return (Quaternion) {
+        a.x* s0 + b.x * s1,
+            a.y* s0 + b.y * s1,
+            a.z* s0 + b.z * s1,
+            a.w* s0 + b.w * s1
+    };
+}
+
+/**
+ * @brief Converts a unit quaternion to a 4×4 rotation matrix (column-major, right-handed).
+ *
+ * This function converts a normalized quaternion into a 4×4 matrix suitable for
+ * transforming vectors or building a view/projection pipeline. The matrix does not
+ * include translation; it only encodes rotation.
+ *
+ * @param q A unit quaternion representing the desired rotation.
+ * @return A 4×4 matrix equivalent to rotating by the quaternion `q`.
+ *
+ * @note This matrix can be composed with translation or scale matrices using `MatrixMultiply()`.
+ */
+Matrix4x4 RotationMatrixFromQuaternion(Quaternion q)
+{
+    float x = q.x, y = q.y, z = q.z, w = q.w;
+    float xx = x * x, yy = y * y, zz = z * z;
+    float xy = x * y, xz = x * z, yz = y * z;
+    float wx = w * x, wy = w * y, wz = w * z;
+
+    Matrix4x4 m = { 0 };
+
+    m.m[0][0] = 1.0f - 2.0f * (yy + zz);
+    m.m[0][1] = 2.0f * (xy - wz);
+    m.m[0][2] = 2.0f * (xz + wy);
+    m.m[0][3] = 0.0f;
+
+    m.m[1][0] = 2.0f * (xy + wz);
+    m.m[1][1] = 1.0f - 2.0f * (xx + zz);
+    m.m[1][2] = 2.0f * (yz - wx);
+    m.m[1][3] = 0.0f;
+
+    m.m[2][0] = 2.0f * (xz - wy);
+    m.m[2][1] = 2.0f * (yz + wx);
+    m.m[2][2] = 1.0f - 2.0f * (xx + yy);
+    m.m[2][3] = 0.0f;
+
+    m.m[3][0] = 0.0f;
+    m.m[3][1] = 0.0f;
+    m.m[3][2] = 0.0f;
+    m.m[3][3] = 1.0f;
+
+    return m;
+}
+
+Quaternion Quaternion_FromEulerYX(float yaw, float pitch)
+{
+    // First: yaw around world Y
+    Quaternion qYaw = Quaternion_FromAxisAngle((Vector3) { 0, 1, 0 }, yaw);
+
+    // Then: pitch around local right axis after yaw — invert sign so positive pitch looks up
+    Vector3 right = Quaternion_RotateVector(qYaw, (Vector3) { 1, 0, 0 });
+    Quaternion qPitch = Quaternion_FromAxisAngle(right, -pitch);
+
+    // Compose: pitch * yaw (apply yaw, then pitch)
+    return Quaternion_Normalize(Quaternion_Mul(qPitch, qYaw));
+}
+
+/**
+ * @brief Computes the inverse rotation matrix from a unit quaternion.
+ *
+ * Since unit quaternions represent orthonormal rotation matrices, their inverse
+ * is equal to their conjugate. This function generates a rotation matrix from
+ * the conjugate of the given quaternion.
+ *
+ * Use this for building a camera view matrix from a camera orientation quaternion.
+ *
+ * @param q A unit quaternion representing orientation.
+ * @return A 4×4 matrix representing the inverse rotation of `q`.
+ *
+ * @see RotationMatrixFromQuaternion, Quaternion_Conjugate
+ */
+Matrix4x4 RotationMatrixFromQuaternionInverse(Quaternion q)
+{
+    Quaternion conj = { -q.x, -q.y, -q.z, q.w };
+    return RotationMatrixFromQuaternion(conj);
+}
+
+Quaternion Quaternion_FromMatrix(Matrix4x4 m)
+{
+    Quaternion q;
+    float trace = m.m[0][0] + m.m[1][1] + m.m[2][2];
+
+    if (trace > 0.0f) {
+        float s = sqrtf(trace + 1.0f) * 2.0f;
+        q.w = 0.25f * s;
+        q.x = (m.m[2][1] - m.m[1][2]) / s;
+        q.y = (m.m[0][2] - m.m[2][0]) / s;
+        q.z = (m.m[1][0] - m.m[0][1]) / s;
+    }
+    else {
+        if (m.m[0][0] > m.m[1][1] && m.m[0][0] > m.m[2][2]) {
+            float s = sqrtf(1.0f + m.m[0][0] - m.m[1][1] - m.m[2][2]) * 2.0f;
+            q.w = (m.m[2][1] - m.m[1][2]) / s;
+            q.x = 0.25f * s;
+            q.y = (m.m[0][1] + m.m[1][0]) / s;
+            q.z = (m.m[0][2] + m.m[2][0]) / s;
+        }
+        else if (m.m[1][1] > m.m[2][2]) {
+            float s = sqrtf(1.0f + m.m[1][1] - m.m[0][0] - m.m[2][2]) * 2.0f;
+            q.w = (m.m[0][2] - m.m[2][0]) / s;
+            q.x = (m.m[0][1] + m.m[1][0]) / s;
+            q.y = 0.25f * s;
+            q.z = (m.m[1][2] + m.m[2][1]) / s;
+        }
+        else {
+            float s = sqrtf(1.0f + m.m[2][2] - m.m[0][0] - m.m[1][1]) * 2.0f;
+            q.w = (m.m[1][0] - m.m[0][1]) / s;
+            q.x = (m.m[0][2] + m.m[2][0]) / s;
+            q.y = (m.m[1][2] + m.m[2][1]) / s;
+            q.z = 0.25f * s;
+        }
+    }
+
+    return Quaternion_Normalize(q);
+}
+
+/**
+ * @brief Determines if a vertex lies inside a specified clip plane.
+ *
+ * This function checks whether a 4D vertex (in clip space) is inside the viewing volume
+ * defined by a given frustum plane. It is used during triangle clipping to the view frustum.
+ *
+ * The clip planes are:
+ * - `PLANE_LEFT`:   −x ≤ w
+ * - `PLANE_RIGHT`:   x ≤ w
+ * - `PLANE_BOTTOM`: −y ≤ w
+ * - `PLANE_TOP`:     y ≤ w
+ * - `PLANE_NEAR`:   −z ≤ w
+ * - `PLANE_FAR`:     z ≤ w
+ *
+ * @param v Pointer to the vertex in clip space.
+ * @param plane The clip plane to test against.
+ * @return `true` if the vertex is inside the specified plane; otherwise `false`.
+ *
+ * @note This is used in software rasterization and clipping pipelines, where
+ *       vertices outside any frustum plane are removed or clipped.
+ */
 bool IsInsideClipPlane(Vector4* v, ClipPlane plane) {
     switch (plane) {
     case PLANE_LEFT:   return v->x >= -v->w;
@@ -341,6 +1090,40 @@ bool IsInsideClipPlane(Vector4* v, ClipPlane plane) {
     }
 }
 
+/**
+ * @brief Computes the interpolation factor (t) for clipping a line segment against a clip plane.
+ *
+ * This function is used to find the point along the line segment from vertex `a` to vertex `b`
+ * where it intersects a given clip plane. It calculates a parameter `t ∈ [0, 1]` such that:
+ *
+ * ```
+ * interpolated = a + t * (b - a)
+ * ```
+ *
+ * Each clip plane is defined by a linear equation in homogeneous clip space:
+ * - Left:   x + w ≤ 0
+ * - Right:  x − w ≤ 0
+ * - Bottom: y + w ≤ 0
+ * - Top:    y − w ≤ 0
+ * - Near:   z + w ≤ 0 (OpenGL-style)
+ * - Far:    z − w ≤ 0
+ *
+ * The function evaluates the clip equation at both `a` and `b`, then solves:
+ * ```
+ * t = f(a) / (f(a) - f(b))
+ * ```
+ *
+ * @param a Pointer to the first vertex in clip space.
+ * @param b Pointer to the second vertex in clip space.
+ * @param plane The clip plane against which to test.
+ * @return The interpolation factor `t` at which the line segment intersects the plane.
+ *
+ * @note Used in polygon clipping algorithms such as Sutherland–Hodgman or frustum clipping,
+ *       where new vertices are generated at intersections with clip planes.
+ *
+ * @warning If the segment is nearly parallel to the plane (denominator near zero),
+ *          the function returns `0.0f` to avoid division by zero.
+ */
 float IntersectT(const Vector4* a, const Vector4* b, ClipPlane plane)
 {
     float aVal = 0.0f, bVal = 0.0f;
@@ -359,6 +1142,27 @@ float IntersectT(const Vector4* a, const Vector4* b, ClipPlane plane)
     return aVal / denom;
 }
 
+/**
+ * @brief Linearly interpolates between two vertex attributes.
+ *
+ * This function performs linear interpolation (LERP) between two `VertexOut` structures
+ * using an interpolation factor `t ∈ [0, 1]`. It interpolates the following components:
+ * - `clipPos`: the 4D clip-space position
+ * - `uv`: the texture coordinates
+ * - `worldPos`: the original world-space position
+ * - `invW`: the reciprocal of the original W value (for perspective correction)
+ *
+ * This is typically used during polygon clipping (e.g., frustum clipping) when
+ * a new vertex must be generated between two existing vertices.
+ *
+ * @param a Pointer to the first vertex (t = 0).
+ * @param b Pointer to the second vertex (t = 1).
+ * @param t Interpolation factor (0 ≤ t ≤ 1).
+ * @return A new `VertexOut` representing the interpolated vertex.
+ *
+ * @note This function does not perform perspective-correct interpolation itself,
+ *       but the presence of `invW` allows for later use of such corrections (e.g., in UV).
+ */
 VertexOut InterpolateVertex(const VertexOut* a, const VertexOut* b, float t) {
     VertexOut out;
     out.clipPos.x = a->clipPos.x + t * (b->clipPos.x - a->clipPos.x);
@@ -377,6 +1181,36 @@ VertexOut InterpolateVertex(const VertexOut* a, const VertexOut* b, float t) {
     return out;
 }
 
+/**
+ * @brief Clips a convex polygon against a single view frustum clip plane.
+ *
+ * This function implements a variation of the Sutherland–Hodgman polygon clipping algorithm,
+ * specifically adapted for clipping triangle or convex polygon vertices in homogeneous clip space.
+ * It generates a new list of vertices (`outVerts`) that remain after clipping the input polygon
+ * (`inVerts`) against a single `ClipPlane`.
+ *
+ * Each edge of the polygon is tested against the specified plane, and new vertices may be inserted
+ * at the intersection points when an edge crosses the plane boundary.
+ *
+ * The function supports cases where:
+ * - Both vertices are inside → keep current
+ * - Edge enters the visible region → emit intersection point
+ * - Edge exits the visible region → emit intersection + current
+ * - Both outside → discard
+ *
+ * @param inVerts Pointer to input vertices in homogeneous clip space.
+ * @param inCount Number of input vertices (usually 3–6 for triangles).
+ * @param plane The clip plane to clip against.
+ * @param outVerts Output array to receive the clipped polygon vertices.
+ * @param outCount Pointer to an integer that receives the number of output vertices.
+ *
+ * @note This function is typically used internally by `ClipTriangleAgainstFrustum` to clip
+ *       triangles against all 6 frustum planes. It supports homogeneous coordinates, allowing
+ *       interpolation of vertex attributes for perspective-correct rendering.
+ *
+ * @warning Ensure that `outVerts` has enough capacity to hold all possible outputs
+ *          (up to 6 vertices for a clipped triangle).
+ */
 void ClipPolygonAgainstPlane(VertexOut* inVerts, int inCount, ClipPlane plane, VertexOut* outVerts, int* outCount) {
     *outCount = 0;
 
@@ -403,6 +1237,29 @@ void ClipPolygonAgainstPlane(VertexOut* inVerts, int inCount, ClipPlane plane, V
     }
 }
 
+/**
+ * @brief Clips a triangle against the view frustum’s side planes (left, right, top, bottom).
+ *
+ * This function clips a triangle defined by 3 vertices (`inVerts`) against the four
+ * primary clip-space planes (LEFT, RIGHT, BOTTOM, TOP), generating zero or more new vertices.
+ * It uses the Sutherland–Hodgman algorithm and a double-buffering approach to accumulate
+ * clipped results plane-by-plane.
+ *
+ * Near and far plane clipping is omitted for performance or design reasons,
+ * under the assumption that triangles are already inside the near/far bounds,
+ * or handled separately (e.g. in z-buffer logic).
+ *
+ * @param inVerts Array of 3 input vertices in clip space (homogeneous coordinates).
+ * @param outVerts Output array that will contain the clipped vertices (up to 10).
+ * @return The number of vertices after clipping (0 if triangle is completely outside).
+ *
+ * @note This function is used in software rasterizers and custom rendering pipelines
+ *       to prevent rendering of geometry that lies outside the view frustum.
+ *       It's also helpful when performing rasterization in screen space without relying on hardware clipping.
+ *
+ * @warning `outVerts` must have space for at least 10 vertices. The input triangle
+ *          must be in clip space and ready for further transformation (e.g. perspective divide).
+ */
 int ClipTriangleAgainstFrustum(VertexOut inVerts[3], VertexOut outVerts[10]) {
     VertexOut buffer1[10];
     VertexOut buffer2[10];
@@ -432,10 +1289,48 @@ int ClipTriangleAgainstFrustum(VertexOut inVerts[3], VertexOut outVerts[10]) {
 
 /************************** RANDOM NUMBER GENERATOR ***************************/
 #if 1
+/**
+ * @brief Initializes a pseudo-random number generator with a given seed.
+ *
+ * This function sets the initial state of the RNG to the provided `seed` value.
+ * If the seed is zero, a default non-zero fallback value (`0xDEADBEEF`) is used
+ * to avoid degenerate or predictable sequences.
+ *
+ * @param rng Pointer to the RNG instance to initialize.
+ * @param seed The seed value used to initialize the internal state.
+ *
+ * @note A non-zero seed ensures that the generator produces a unique and
+ *       deterministic sequence. Using zero will fall back to a predefined constant.
+ *
+ * @warning If the same seed is used across multiple calls, the output sequence
+ *          will be identical. For varying randomness, use different seeds (e.g., time-based).
+ */
 void RNG_Init(RNG* rng, uint32_t seed) {
     rng->state = seed ? seed : 0xdeadbeef;
 }
 
+/**
+ * @brief Generates the next pseudo-random unsigned 32-bit integer.
+ *
+ * This function updates the internal state of the RNG using a simple xorshift algorithm
+ * and returns the next value in the pseudo-random sequence. The xorshift method is known for
+ * being fast and suitable for lightweight random number generation.
+ *
+ * The state transition uses:
+ * ```
+ * state ^= state << 13;
+ * state ^= state >> 17;
+ * state ^= state << 5;
+ * ```
+ *
+ * @param rng Pointer to the RNG instance.
+ * @return A 32-bit pseudo-random unsigned integer.
+ *
+ * @note This generator is non-cryptographic and not suitable for secure applications.
+ *       It is, however, fast and useful for gameplay randomness, terrain generation, etc.
+ *
+ * @see RNG_Init for seeding the generator.
+ */
 uint32_t RNG_Next(RNG* rng) {
     rng->state ^= rng->state << 13;
     rng->state ^= rng->state >> 17;
@@ -443,6 +1338,22 @@ uint32_t RNG_Next(RNG* rng) {
     return rng->state;
 }
 
+/**
+ * @brief Returns a pseudo-random integer in the range [0, max).
+ *
+ * This function generates a random number using `RNG_Next` and reduces it
+ * to a value within the specified range using the modulo operator.
+ *
+ * @param rng Pointer to the RNG instance.
+ * @param max The upper bound (exclusive) for the result. Must be > 0.
+ * @return A pseudo-random integer from 0 up to (but not including) `max`.
+ *
+ * @note This is a simple and efficient way to generate bounded random integers.
+ *       However, it may introduce slight bias if `max` does not evenly divide
+ *       the RNG's full output range. For most gameplay use cases, this is acceptable.
+ *
+ * @warning If `max <= 0`, the result is undefined (may return negative or crash).
+ */
 int RNG_NextInt(RNG* rng, int max) {
     return RNG_Next(rng) % max;
 }
@@ -454,6 +1365,26 @@ int RNG_NextInt(RNG* rng, int max) {
 
 static int permutations[PERLIN_TABLE_SIZE * 2];
 
+/**
+ * @brief Initializes the permutation table for Perlin noise with a given seed.
+ *
+ * This function sets up a deterministic pseudo-random permutation table used
+ * in Perlin noise generation. It initializes the table with values [0..255],
+ * shuffles them based on the seed, and duplicates the table to avoid overflow
+ * during lookup (size becomes 512).
+ *
+ * The resulting table is used for gradient hashing in the Perlin noise algorithm.
+ *
+ * @param seed A seed value that determines the permutation pattern.
+ *
+ * @note Re-initializing with the same seed will always yield the same permutation,
+ *       ensuring reproducibility (e.g., for terrain generation).
+ *
+ * @warning This implementation uses a simple modulo-based shuffle. For better randomness,
+ *          consider using a stronger RNG (e.g., Fisher–Yates with RNG_Next).
+ *
+ * @see PerlinNoise for usage of the permutation table.
+ */
 void init_perlin_noise(int seed) {
     for (int i = 0; i < PERLIN_TABLE_SIZE; i++) {
         permutations[i] = i;
@@ -472,7 +1403,34 @@ void init_perlin_noise(int seed) {
     }
 }
 
-// Main noise function
+/**
+ * @brief Computes 3D Perlin noise at a given coordinate (x, y, z).
+ *
+ * This function implements Ken Perlin’s improved noise algorithm to return
+ * a smooth, continuous pseudo-random value in the range [-1, 1], based on
+ * the input coordinates in 3D space.
+ *
+ * The noise value is calculated by:
+ * - Locating the unit cube containing the point
+ * - Calculating fade curves for each coordinate
+ * - Hashing the corner coordinates using a permutation table
+ * - Computing dot products between gradient vectors and offset vectors
+ * - Trilinearly interpolating the results using fade weights
+ *
+ * @param x The X-coordinate in 3D space.
+ * @param y The Y-coordinate in 3D space.
+ * @param z The Z-coordinate in 3D space.
+ * @return A float value in the range [-1, 1] representing the Perlin noise at the point.
+ *
+ * @note Perlin noise is widely used for procedural texture generation, terrain generation,
+ *       animation, and other natural-looking randomness in games and simulations.
+ *
+ * @warning You must call `init_perlin_noise(seed)` before using this function to ensure
+ *          the permutation table is initialized correctly. The function is deterministic
+ *          given a fixed seed.
+ *
+ * @see init_perlin_noise
+ */
 float PerlinNoise(float x, float y, float z) {
     int X = (int)floor(x) & 255;
     int Y = (int)floor(y) & 255;
@@ -513,7 +1471,26 @@ float PerlinNoise(float x, float y, float z) {
 
 /*********************************** COLOR ************************************/
 #if 1
- // Функция для затемнения цвета по коэффициенту от 0 до 1
+/**
+ * @brief Darkens or brightens a color based on the given intensity factor.
+ *
+ * This function applies a linear scalar `intensity` to the red, green, and blue
+ * components of a color (of type `COLORREF`), resulting in a shaded version.
+ * The intensity is clamped to the range [0.0, 1.0], where:
+ * - `0.0` results in black (completely dark)
+ * - `1.0` results in no change (full brightness)
+ *
+ * Rounding is used to preserve color accuracy when converting to integers.
+ *
+ * @param color The input color (in `COLORREF` format).
+ * @param intensity A float in the range [0.0, 1.0] controlling brightness.
+ * @return The shaded `COLORREF` color with brightness adjusted.
+ *
+ * @note This is typically used to simulate lighting effects in software renderers
+ *       or for adjusting texture brightness based on normals or light direction.
+ *
+ * @warning Intensity values outside the [0, 1] range are clamped.
+ */
 COLORREF ShadeColor(COLORREF color, float intensity) {
     if (intensity < 0.0f) intensity = 0.0f;
     else if (intensity > 1.0f) intensity = 1.0f;
@@ -526,6 +1503,31 @@ COLORREF ShadeColor(COLORREF color, float intensity) {
     return RGB(r, g, b);
 }
 
+/**
+ * @brief Converts a color from HSV (Hue, Saturation, Value) to RGB format.
+ *
+ * This function converts a color specified in the HSV color space into its equivalent
+ * RGB representation. The output values are scaled to the [0, 255] range and returned
+ * through the `outR`, `outG`, and `outB` pointers.
+ *
+ * The hue value `h` is assumed to be in the range [0, 1], where:
+ * - `0.0` = red,
+ * - `1.0/6.0` = yellow,
+ * - `0.5` = cyan,
+ * - `1.0` wraps back to red.
+ *
+ * @param h Hue value in the range [0.0, 1.0].
+ * @param s Saturation in the range [0.0, 1.0].
+ * @param v Value (brightness) in the range [0.0, 1.0].
+ * @param outR Pointer to receive the red component (0–255).
+ * @param outG Pointer to receive the green component (0–255).
+ * @param outB Pointer to receive the blue component (0–255).
+ *
+ * @note HSV is commonly used for intuitive color manipulation, such as
+ *       hue-based color cycling or saturation-based fading.
+ *
+ * @warning No clamping is done on `h`, `s`, or `v`. Inputs should be in [0, 1].
+ */
 void HSVtoRGB(float h, float s, float v, BYTE* outR, BYTE* outG, BYTE* outB)
 {
     float r, g, b;
@@ -558,20 +1560,36 @@ void HSVtoRGB(float h, float s, float v, BYTE* outR, BYTE* outG, BYTE* outB)
  *                                                                            *
  ******************************************************************************/
 #if 1
-
+ /**
+  * @brief Allocates and zero-initializes a new GameState instance.
+  *
+  * This function dynamically allocates memory for a `GameState` structure and
+  * zeroes its contents using `calloc`. It is the first step in initializing the
+  * game's runtime state, including rendering, input, world data, and settings.
+  *
+  * The caller is responsible for subsequently calling `GameState_Init()` to set
+  * up internal resources (textures, buffers, world state, etc.).
+  *
+  * @return A pointer to a newly allocated and zero-initialized `GameState`, or
+  *         `NULL` if memory allocation fails.
+  *
+  * @note Always pair this with a corresponding cleanup routine when shutting down
+  *       the game to avoid memory leaks.
+  *
+  * @see GameState_Init
+  */
 WINCRAFT_API GameState* GameState_Alloc()
 {
     GameState* pGameState = calloc(1, sizeof(GameState));
     return pGameState;
 }
 
-WINCRAFT_API bool GameState_Init(GameState* pState)
+WINCRAFT_API bool GameState_MinimalInit(GameState* pState)
 {
     srand(65535);
-
     init_perlin_noise(65535);
 
-    pState->gameMode = GAME_MODE_MAIN_MENU;
+    pState->gameMode = GAME_MODE_PLAYING;
 
     // Load textures
     static const struct {
@@ -603,7 +1621,7 @@ WINCRAFT_API bool GameState_Init(GameState* pState)
 
     for (size_t nIdx = 0; nIdx < sizeof(textureList) / sizeof(*textureList); ++nIdx)
     {
-        static const char format[] = "C:\\Users\\User\\Desktop\\wincraft\\textures\\%s";
+        static const char format[] = ".\\textures\\%s";
 
         int w, h;
         char* fullPath = NULL;
@@ -638,8 +1656,51 @@ WINCRAFT_API bool GameState_Init(GameState* pState)
     // Load settings
     LoadSettings(pState);
 
+    // Set variables
+    pState->placeBlockId = BLOCK_DIRT;
+    pState->light = (Vector4){ 0.0f, -1.0f, 0.0f, 0.0f };
+    pState->skipNextMouseDelta = false;
+    pState->enableWireframe = false;
+    pState->enableClipping = true;
+
+    pState->yaw = 0.0f;
+    pState->pitch = 0.0f;
+    pState->orientation = Quaternion_Identity();
+}
+
+/**
+ * @brief Initializes the core runtime state of the game engine.
+ *
+ * This function performs full initialization of a `GameState` structure, including:
+ * - Setting default game mode and configuration
+ * - Loading textures into memory
+ * - Initializing random number generation and Perlin noise
+ * - Setting up the camera's projection matrix
+ * - Creating the software rendering backbuffer
+ * - Loading or generating the world data
+ * - Assigning input/mouse callbacks and rendering settings
+ *
+ * Texture paths are hardcoded to a specific directory and loaded from BMP files.
+ * World data is either loaded from disk or generated procedurally on failure.
+ *
+ * @param pState A pointer to an already allocated `GameState` (see `GameState_Alloc`).
+ * @return `TRUE` if initialization succeeds; `FALSE` if any critical step fails.
+ *
+ * @note This function must be called after `GameState_Alloc()` and before using
+ *       the game state in rendering, input, or simulation. It prepares all
+ *       fundamental systems for a functional runtime environment.
+ *
+ * @warning The function may return `FALSE` early if memory allocation or texture
+ *          loading fails. It does not currently free resources on failure.
+ *
+ * @see GameState_Alloc, LoadBMP, LoadWorld, RecreateBackbuffer, PerspectiveMatrix
+ */
+WINCRAFT_API bool GameState_Init(GameState* pState)
+{
+    GameState_MinimalInit(pState);
+
     // Init projection
-    float fovRadians = pState->fov * (3.1415f / 180.0f);
+    float fovRadians = pState->fov * ((float)M_PI / 180.0f);
     float aspect = (float)WIDTH / (float)HEIGHT;
     float nearPlane = 0.1f;
     float farPlane = 1000.0f;
@@ -655,14 +1716,6 @@ WINCRAFT_API bool GameState_Init(GameState* pState)
     if (!RecreateBackbuffer(pState, pState->screenWidth, pState->screenHeight, pState->renderWidth, pState->renderHeight))
         return FALSE;
 
-    // Set variables
-    pState->placeBlockId = BLOCK_DIRT;
-    pState->light = (Vector4){ 0.0f, -1.0f, 0.0f, 0.0f };
-    pState->skipNextMouseDelta = false;
-    // pState->object = LoadOBJ("teapot2.obj");
-    pState->enableWireframe = false;
-    pState->enableClipping = true;
-
     // Load world
     if (!LoadWorld(&pState->world))
     {
@@ -672,6 +1725,30 @@ WINCRAFT_API bool GameState_Init(GameState* pState)
     return TRUE;
 }
 
+/**
+ * @brief Updates internal rendering buffers and projection matrix on window resize.
+ *
+ * This function should be called when the game window or client area is resized.
+ * It performs the following operations:
+ * - Updates `screenWidth` and `screenHeight` if the size changed
+ * - Resizes the render target dimensions (`renderWidth`, `renderHeight`)
+ * - Recreates the software rendering backbuffer with the new dimensions
+ * - Recomputes the camera's projection matrix based on the new aspect ratio and FOV
+ * - Prevents division by zero when height is 0
+ *
+ * @param pState Pointer to the game state object.
+ * @param width The new screen width in pixels.
+ * @param height The new screen height in pixels.
+ *
+ * @note The function ensures that internal buffers and the projection matrix
+ *       remain consistent with the current display size. It must be called
+ *       in response to window resize events (e.g. WM_SIZE on Windows).
+ *
+ * @warning If `height` is 0, it is clamped to 1 to prevent a divide-by-zero
+ *          in aspect ratio or projection matrix calculations.
+ *
+ * @see RecreateBackbuffer, PerspectiveMatrix
+ */
 WINCRAFT_API void GameState_BufferSizeChange(GameState* pState, unsigned int width, unsigned int height)
 {
     if (width != pState->screenWidth || height != pState->screenHeight)
@@ -687,7 +1764,7 @@ WINCRAFT_API void GameState_BufferSizeChange(GameState* pState, unsigned int wid
         pState->renderHeight = 1; // prevent divide by zero
 
     float fovDegrees = pState->fov;
-    float fovRadians = fovDegrees * (3.1415f / 180.0f);
+    float fovRadians = fovDegrees * ((float)M_PI / 180.0f);
     float aspect = (float)pState->renderWidth / (float)pState->renderHeight;
     float nearPlane = 0.1f;
     float farPlane = 100.0f;
@@ -695,6 +1772,30 @@ WINCRAFT_API void GameState_BufferSizeChange(GameState* pState, unsigned int wid
     pState->projection = PerspectiveMatrix(fovRadians, aspect, nearPlane, farPlane);    
 }
 
+/**
+ * @brief Draws a filled rectangle directly onto the backbuffer.
+ *
+ * This function fills a solid rectangle of the specified width and height,
+ * starting at the top-left corner `(x, y)`, with the given `color`.
+ * Pixels are written directly into the software backbuffer stored in `GameState`.
+ *
+ * The function performs bounds checking to ensure that drawing does not exceed
+ * the screen dimensions (`screenWidth`, `screenHeight`), safely skipping pixels
+ * that would fall outside the visible region.
+ *
+ * @param pState Pointer to the current game state containing the backbuffer.
+ * @param x The X-coordinate of the rectangle’s top-left corner.
+ * @param y The Y-coordinate of the rectangle’s top-left corner.
+ * @param w The width of the rectangle in pixels.
+ * @param h The height of the rectangle in pixels.
+ * @param color The fill color in 32-bit RGB (or ARGB, depending on pixel format).
+ *
+ * @note This function is useful for drawing UI elements (e.g. buttons, panels)
+ *       or debugging overlays in software-rendered engines.
+ *
+ * @warning This function assumes the pixel format is 32-bit per pixel and that
+ *          `pPixels` points to a valid linear framebuffer.
+ */
 void DrawFilledRect(GameState* pState, int x, int y, int w, int h, uint32_t color)
 {
     int maxX = pState->screenWidth;
@@ -714,6 +1815,38 @@ void DrawFilledRect(GameState* pState, int x, int y, int w, int h, uint32_t colo
     }
 }
 
+/**
+ * @brief Fills a rectangular region with a scaled, repeating tile pattern.
+ *
+ * This function draws a repeating tile pattern into a destination pixel buffer
+ * (`dstPixels`) over a rectangular area defined by `(fillX, fillY, fillW, fillH)`.
+ * The tile is sourced from a 32-bit RGB(A) image (`tilePixels`), and can be scaled
+ * using the `textureScale` parameter to increase or decrease the size of the tiles.
+ *
+ * Key behavior:
+ * - Texture coordinates are scaled by `1 / textureScale`
+ * - The tile pattern wraps (repeats) using modulo arithmetic
+ * - Out-of-bounds pixels are safely skipped
+ *
+ * @param dstPixels Pointer to the destination pixel buffer (32-bit RGBA).
+ * @param dstWidth Width of the destination buffer in pixels.
+ * @param dstHeight Height of the destination buffer in pixels.
+ * @param fillX X coordinate of the upper-left corner of the fill area.
+ * @param fillY Y coordinate of the upper-left corner of the fill area.
+ * @param fillW Width of the fill area in pixels.
+ * @param fillH Height of the fill area in pixels.
+ * @param tilePixels Pointer to the source tile pixel data (32-bit per pixel).
+ * @param tileWidth Width of the tile image.
+ * @param tileHeight Height of the tile image.
+ * @param textureScale Scaling factor applied to the tile. Values > 1 make tiles larger,
+ *                     values < 1 make them repeat more frequently. Must be > 0.
+ *
+ * @note This function is useful for background fills, UI textures, or patterned panels.
+ *       It supports fractional texture scales and wraps both horizontally and vertically.
+ *
+ * @warning The `tilePixels` buffer must be at least `tileWidth * tileHeight * 4` bytes.
+ *          If `textureScale <= 0`, it is automatically clamped to `1.0f`.
+ */
 void DrawTiledFill(
     uint32_t* dstPixels, int dstWidth, int dstHeight,
     int fillX, int fillY, int fillW, int fillH,
@@ -748,6 +1881,31 @@ void DrawTiledFill(
     }
 }
 
+/**
+ * @brief Draws a simple UI button with centered text using software rendering.
+ *
+ * This function renders a rectangular button at position `(x, y)` with the specified
+ * width and height, filled with a solid color (magenta). It then renders the given
+ * wide-character text (`pszText`) centered both horizontally and vertically.
+ *
+ * The text is drawn using GDI functions (`SetTextColor`, `DrawText`) on the game's
+ * software-rendered backbuffer (`pState->backbuffer.hdc`).
+ *
+ * @param pState Pointer to the current game state, which provides the backbuffer.
+ * @param x The X-coordinate of the button's top-left corner.
+ * @param y The Y-coordinate of the button's top-left corner.
+ * @param w The width of the button in pixels.
+ * @param h The height of the button in pixels.
+ * @param pszText A null-terminated wide string to display as the button label.
+ *
+ * @note This is a minimal, non-interactive visual button. It does not handle
+ *       input events or hover/press states. Used for static or debug UIs.
+ *
+ * @warning Assumes the GDI device context (`hdc`) is valid. If the window size
+ *          changes, ensure the backbuffer and `hdc` are updated accordingly.
+ *
+ * @see DrawFilledRect
+ */
 void DrawButton(GameState* pState, int x, int y, int w, int h, PCWSTR pszText)
 {
     DrawFilledRect(pState, x, y, w, h, 0xFFFF00FF); // Blue
@@ -763,6 +1921,32 @@ void DrawButton(GameState* pState, int x, int y, int w, int h, PCWSTR pszText)
     DrawText(pState->backbuffer.hdc, pszText, wcslen(pszText), &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 }
 
+/**
+ * @brief Draws a visually raised (3D-style) UI button with centered text.
+ *
+ * This function renders a raised button using a beveled box style:
+ * - A solid background fill (light gray)
+ * - A bright top-left edge (highlight)
+ * - A dark bottom-right edge (shadow)
+ *
+ * The visual result gives the impression of a button protruding from the surface.
+ * If a text `label` is provided, it is centered within the button using GDI text rendering.
+ *
+ * @param pState Pointer to the game state containing screen and backbuffer info.
+ * @param x The X-coordinate of the button's top-left corner.
+ * @param y The Y-coordinate of the button's top-left corner.
+ * @param w The width of the button in pixels.
+ * @param h The height of the button in pixels.
+ * @param label Wide string to display as the button’s caption (optional).
+ *
+ * @note This is a simple, non-interactive visual element. It does not handle mouse input.
+ *       Useful for rendering static UI panels, menus, or debug controls in software.
+ *
+ * @warning No bounds clipping is applied for text drawing. If the button is partially off-screen,
+ *          text rendering may behave unexpectedly.
+ *
+ * @see DrawFilledRect, DrawButton
+ */
 void DrawRaisedButton(GameState* pState, int x, int y, int w, int h, PCWSTR label)
 {
     const uint32_t COLOR_BG = 0xFFC0C0C0;  // Light gray
@@ -804,6 +1988,35 @@ void DrawRaisedButton(GameState* pState, int x, int y, int w, int h, PCWSTR labe
     }
 }
 
+/**
+ * @brief Performs a full frame render of the current game state, including world, GUI, and debug overlays.
+ *
+ * This function is the main rendering routine, responsible for drawing the entire frame based on the
+ * active game mode (`GAME_MODE_PLAYING` or `GAME_MODE_MAIN_MENU`). It handles:
+ *
+ * - Frame timing (using high-resolution timers)
+ * - Physics and world simulation updates (in playing mode)
+ * - View and projection matrix computation
+ * - Chunk rendering with backface and frustum culling
+ * - Wireframe outlines for selected blocks
+ * - HUD block preview rendering
+ * - Debug overlays (camera info, poly count)
+ * - GUI drawing (if enabled)
+ * - Stretch-blit of the software-rendered image to the actual window
+ *
+ * In main menu mode, it also renders a tiled background and draws static UI buttons.
+ *
+ * @param pState Pointer to the current `GameState` containing simulation, rendering, and UI state.
+ *
+ * @note This function uses a software rendering pipeline, including its own backbuffer, z-buffer,
+ *       and custom projection/view matrix setup. It supports multiple camera modes (free, HUD preview)
+ *       and handles basic interaction feedback such as block targeting.
+ *
+ * @warning This function assumes the backbuffer, z-buffer, and world state are fully initialized.
+ *          It does not perform NULL checks on `pState->textures`, `pState->backbuffer`, or camera data.
+ *
+ * @see UpdatePhysics, RenderVisibleChunks, DrawCube, DrawGUI, DrawRaisedButton, DrawTiledFill
+ */
 WINCRAFT_API void GameState_Draw(GameState* pState)
 {
     pState->polyCount = 0;
@@ -838,37 +2051,24 @@ WINCRAFT_API void GameState_Draw(GameState* pState)
         totalTime += deltaTime;
         UpdateSunDirection(pState, totalTime, 0.1f); // Adjust cycle speed (radians/sec)
 
-        // Compute forward vector with pitch and yaw
-        pState->forward = (Vector3){
-            cosf(pState->pitch) * sinf(pState->yaw),
-            sinf(pState->pitch),
-            cosf(pState->pitch) * cosf(pState->yaw)
-        };
+        // Compute full direction vectors
+        pState->forward = Quaternion_RotateVector(pState->orientation, (Vector3) { 0, 0, -1 });
+        pState->right = Quaternion_RotateVector(pState->orientation, (Vector3) { -1, 0, 0 });
 
-        // Compute right vector perpendicular to forward on horizontal plane
-        pState->flatForward = (Vector3){
-            sinf(pState->yaw),
-            0.0f,
-            cosf(pState->yaw)
-        };
+        // Movement on horizontal plane
+        pState->flatForward = Normalize((Vector3) {
+            pState->forward.x, 0.0f, pState->forward.z
+        });
+        pState->flatRight = Normalize((Vector3) {
+            pState->right.x, 0.0f, pState->right.z
+        });
 
-        // Right vector: perpendicular to flatForward in XZ
-        pState->right = (Vector3){
-            cosf(pState->yaw),
-            0.0f,
-           -sinf(pState->yaw)
-        };
-
+        // View matrix = inverse of camera transform
+        Matrix4x4 rotInv = RotationMatrixFromQuaternionInverse(pState->orientation);
         Vector3 headPos = pState->cameraPos;
-        headPos.y += 1.0f;
-
-        Vector3 target = {
-            headPos.x + pState->forward.x,
-            headPos.y + pState->forward.y,
-            headPos.z + pState->forward.z
-        };
-        Vector3 up = { 0.0f, 1.0f, 0.0f };
-        Matrix4x4 view = LookAt(headPos, target, up);
+        headPos.y += 1.0f; // head offset
+        Matrix4x4 trans = TranslationMatrix(-headPos.x, -headPos.y, -headPos.z);
+        Matrix4x4 view = MatrixMultiply(rotInv, trans);
 
         RenderVisibleChunks(pState, view);
 
@@ -910,7 +2110,7 @@ WINCRAFT_API void GameState_Draw(GameState* pState)
         }
 
         if (pState->placeBlockId != BLOCK_AIR) {
-            float isoYaw = 3.14159f / 4.0f;                  // 45°
+            float isoYaw = (float)M_PI / 4.0f;                  // 45°
             float isoPitch = atanf(1.0f / sqrtf(2.0f));        // ≈35.264°
             float radius = 3.0f;                             // Distance from center
 
@@ -921,10 +2121,14 @@ WINCRAFT_API void GameState_Draw(GameState* pState)
             };
 
             Vector3 center = { 0.0f, 0.0f, 0.0f };
-            Matrix4x4 view = LookAt(isoCamPos, center, (Vector3) { 0, 1, 0 });
+            Matrix4x4 view = MatrixMultiply(
+                RotationMatrixFromQuaternionInverse(pState->orientation),
+                TranslationMatrix(-pState->cameraPos.x, -pState->cameraPos.y, -pState->cameraPos.z)
+            );
+
 
             // === 2. Use narrow FOV for isometric-like appearance ===
-            float fov = 20.0f * (3.14159f / 180.0f); // 20 degree vertical FOV
+            float fov = 20.0f * ((float)M_PI / 180.0f); // 20 degree vertical FOV
             float aspect = pState->renderWidth / (float)pState->renderHeight;                     // Square viewport
             float nearZ = 0.1f;
             float farZ = 100.0f;
@@ -1045,16 +2249,79 @@ WINCRAFT_API void GameState_Draw(GameState* pState)
     }
 }
 
+/**
+ * @brief Records a key press event in the game state.
+ *
+ * This function sets the key state corresponding to the given virtual key code (`vkCode`)
+ * to `true`, indicating that the key is currently being held down.
+ *
+ * It is typically called in response to a `WM_KEYDOWN` or similar input event from the OS.
+ * The `keyDown` array allows other parts of the engine (e.g., movement, camera, menus)
+ * to query the state of individual keys each frame.
+ *
+ * @param pState Pointer to the game state that stores key input information.
+ * @param vkCode The virtual key code of the pressed key (e.g., 'W', VK_LEFT).
+ *
+ * @note This function does not debounce or handle repeat behavior—it simply sets a flag.
+ *       It is expected to be paired with `GameState_KeyUp()` for full input handling.
+ *
+ * @see GameState_KeyUp
+ */
 WINCRAFT_API void GameState_KeyDown(GameState* pState, unsigned char vkCode)
 {
     pState->keyDown[vkCode] = true;
 }
 
+/**
+ * @brief Records a key release event in the game state.
+ *
+ * This function sets the key state corresponding to the given virtual key code (`vkCode`)
+ * to `false`, indicating that the key is no longer being held down.
+ *
+ * It is typically called in response to a `WM_KEYUP` or similar input event from the OS.
+ * This complements `GameState_KeyDown()` and allows the engine to track which keys are
+ * currently pressed or released at any point during the frame.
+ *
+ * @param pState Pointer to the game state that stores key input information.
+ * @param vkCode The virtual key code of the released key.
+ *
+ * @see GameState_KeyDown
+ */
 WINCRAFT_API void GameState_KeyUp(GameState* pState, unsigned char vkCode)
 {
     pState->keyDown[vkCode] = false;
 }
 
+/**
+ * @brief Handles one-time key press actions for toggling game state and rendering features.
+ *
+ * This function processes keyboard input events that trigger single-action toggles or updates
+ * in the game state. Unlike continuous key handling (e.g. movement), this function is intended
+ * to be called only once per key press (i.e., on the key-down event, not held down).
+ *
+ * Supported actions:
+ * - `VK_ESCAPE`: Releases mouse capture and shows the system cursor.
+ * - `'Z' / 'X'`: Zooms camera in or out by adjusting the field of view (FOV).
+ * - `'Q'`: Resets the camera position to a default elevated view.
+ * - `'V'`: Toggles wireframe rendering mode.
+ * - `'F'`: Toggles flying mode (no gravity).
+ * - `'C'`: Toggles greedy meshing for optimized chunk rendering.
+ * - `'R'`: Regenerates the current chunk (e.g. procedural terrain).
+ * - `'G'`: Toggles advanced face culling logic.
+ * - `'E'`: Toggles GUI visibility.
+ * - `VK_F3`: Toggles the debug information overlay.
+ *
+ * @param pState Pointer to the game state instance.
+ * @param vkCode The virtual key code that was pressed.
+ *
+ * @note This function allows feature toggling and debugging via keyboard during runtime.
+ *       It complements `GameState_KeyDown/Up` for one-shot effects and feature flags.
+ *
+ * @warning Keys like `'Z'` and `'X'` adjust the FOV without clamping. It's recommended
+ *          to add bounds checking if FOV extremes cause visual issues.
+ *
+ * @see GameState_KeyDown, GameState_KeyUp, PerspectiveMatrix, RegenerateCurrentChunk
+ */
 WINCRAFT_API void GameState_SingleKeyPress(GameState* pState, unsigned char vkCode)
 {
     float moveSpeed = 2.0f;
@@ -1077,7 +2344,7 @@ WINCRAFT_API void GameState_SingleKeyPress(GameState* pState, unsigned char vkCo
     case 'Z':
     {
         pState->fov -= 1.f;
-        float fovRadians = pState->fov * (3.1415f / 180.0f);
+        float fovRadians = pState->fov * ((float)M_PI / 180.0f);
         float aspect = (float)pState->renderWidth / (float)pState->renderHeight;
         float nearPlane = 0.1f;
         float farPlane = 100.0f;
@@ -1088,7 +2355,7 @@ WINCRAFT_API void GameState_SingleKeyPress(GameState* pState, unsigned char vkCo
     case 'X':
     {
         pState->fov += 1.f;
-        float fovRadians = pState->fov * (3.1415f / 180.0f);
+        float fovRadians = pState->fov * ((float)M_PI / 180.0f);
         float aspect = (float)pState->renderWidth / (float)pState->renderHeight;
         float nearPlane = 0.1f;
         float farPlane = 100.0f;
@@ -1124,6 +2391,25 @@ WINCRAFT_API void GameState_SingleKeyPress(GameState* pState, unsigned char vkCo
     }
 }
 
+/**
+ * @brief Performs cleanup and saves game state before exiting.
+ *
+ * This function is called during game shutdown or when unloading the engine.
+ * It performs the following operations:
+ * - Saves persistent settings to disk (e.g. camera mode, FOV, flags)
+ * - Saves the current world state (e.g. chunks, player block edits)
+ * - Frees the software rendering backbuffer and associated resources
+ *
+ * @param pState Pointer to the game state structure to finalize and clean up.
+ *
+ * @note This function does not free the `GameState` structure itself; only its
+ *       owned resources. The caller is responsible for deallocating `pState`.
+ *
+ * @warning Ensure that `GameState_End` is called before freeing `pState`, or
+ *          resource leaks and data loss may occur.
+ *
+ * @see SaveSettings, SaveWorld, CleanupBackbuffer
+ */
 WINCRAFT_API void GameState_End(GameState* pState)
 {
     SaveSettings(pState);
@@ -1131,18 +2417,65 @@ WINCRAFT_API void GameState_End(GameState* pState)
     CleanupBackbuffer(pState);
 }
 
+/**
+ * @brief Returns the GDI device context (HDC) for the game's software-rendered backbuffer.
+ *
+ * This function allows external systems (e.g. UI overlays, debug tools) to access the
+ * current `HDC` used by the software renderer. The `HDC` is typically attached to an
+ * in-memory bitmap and used for drawing text, shapes, or other GDI-based primitives.
+ *
+ * @param pState Pointer to the current game state.
+ * @return The Windows device context (`HDC`) for the backbuffer.
+ *
+ * @note This is useful for integrating GDI text rendering or overlays directly into
+ *       the software-rendered frame. Do not use outside the rendering thread.
+ *
+ * @warning The returned `HDC` is owned by the game engine. Do not delete or modify it.
+ *
+ * @see CreateCompatibleDC, SelectObject, GameState_Draw
+ */
 WINCRAFT_API HDC GameState_GetBackbuffer(GameState* pState)
 {
     return pState->backbuffer.hdc;
 }
 
+/**
+ * @brief Processes a raw input event and updates game state accordingly.
+ *
+ * This function handles all input events delivered to the game loop, including:
+ * - Mouse movement for camera look control
+ * - Mouse wheel scrolling to cycle block types
+ * - Keyboard key down/up for action flags
+ * - Mouse button press/release events for interaction
+ *
+ * It routes the input through the appropriate game state mechanisms and invokes
+ * platform callbacks for mouse recentering if mouse capture is active.
+ *
+ * Input event types handled:
+ * - `INPUT_MOUSE_MOVE`: adjusts yaw and pitch based on relative mouse delta
+ * - `INPUT_MOUSE_WHEEL`: switches the currently selected block ID
+ * - `INPUT_KEY_DOWN`: sets key state and invokes single key press toggles
+ * - `INPUT_KEY_UP`: clears key state
+ * - `INPUT_MOUSE_BUTTON_DOWN` and `UP`: delegates to `mouseProc` callback
+ *
+ * @param pState Pointer to the current game state.
+ * @param event Pointer to the input event to handle.
+ *
+ * @note This function is the core of the game’s platform-agnostic input system.
+ *       It expects `event->type` to be properly set and assumes valid event fields.
+ *
+ * @warning For `INPUT_MOUSE_MOVE`, `bMouseCaptured` must be true for camera control,
+ *          or the function will ignore the event. Make sure `RecenterMouse` is set
+ *          for correct recentralization on each frame.
+ *
+ * @see GameState_SingleKeyPress, RecenterMouse, InputEvent
+ */
 WINCRAFT_API void Game_PushInputEvent(GameState* pState, const InputEvent* event)
 {
     switch (event->type) {
     case INPUT_MOUSE_MOVE:
         if (pState->bMouseCaptured)
         {
-
             if (pState->skipNextMouseDelta) {
                 pState->skipNextMouseDelta = FALSE;
                 return;
@@ -1151,7 +2484,6 @@ WINCRAFT_API void Game_PushInputEvent(GameState* pState, const InputEvent* event
             RECT rcClient = { 0 };
             rcClient.right = pState->screenWidth;
             rcClient.bottom = pState->screenHeight;
-
             POINT clientCenter = {
                 RECTWIDTH(rcClient) / 2,
                 RECTHEIGHT(rcClient) / 2
@@ -1160,17 +2492,36 @@ WINCRAFT_API void Game_PushInputEvent(GameState* pState, const InputEvent* event
             int dx = event->mousePos.x - clientCenter.x;
             int dy = event->mousePos.y - clientCenter.y;
 
-            float sensitivity = 0.005f;
-            pState->yaw -= dx * sensitivity;
-            pState->pitch += -dy * sensitivity;
+            float sensitivity = 0.0025f;
+            float yawDelta = -dx * sensitivity;    // POSITIVE = yaw right
+            float pitchDelta = -dy * sensitivity;  // POSITIVE = look up
 
-            if (pState->pitch > 1.55f) pState->pitch = 1.55f;
-            if (pState->pitch < -1.55f) pState->pitch = -1.55f;
+            // Step 1: Yaw around world Y axis
+            Quaternion qYaw = Quaternion_FromAxisAngle((Vector3) { 0, 1, 0 }, yawDelta);
+            Quaternion afterYaw = Quaternion_Mul(qYaw, pState->orientation);
 
-            // Re-center the cursor
-            if (pState->platformCbk->RecenterMouse)
-            {
-                pState->platformCbk->RecenterMouse(pState->platformUserData, clientCenter.x, clientCenter.y);
+            // Step 2: Pitch around camera's local right axis (after yaw)
+            Vector3 right = Quaternion_RotateVector(afterYaw, (Vector3) { 1, 0, 0 });
+            Quaternion qPitch = Quaternion_FromAxisAngle(right, pitchDelta);
+
+            // Step 3: Build candidate orientation and compute forward
+            Quaternion candidate = Quaternion_Mul(qPitch, afterYaw);
+            candidate = Quaternion_Normalize(candidate);
+
+            // Step 4: Clamp pitch based on rotated forward direction
+            Vector3 forward = Quaternion_RotateVector(candidate, (Vector3) { 0, 0, -1 });  // -Z is forward
+            float fy = clamp(forward.y, -1.0f, 1.0f);
+            float pitchAngle = asinf(fy); // Extract actual pitch in radians
+
+            const float maxPitch = (float)(M_PI / 2.0f);  // 90°
+            if (fabsf(pitchAngle) <= maxPitch) {
+                pState->orientation = candidate;
+            }
+
+            // Recenter cursor
+            if (pState->platformCbk->RecenterMouse) {
+                pState->platformCbk->RecenterMouse(pState->platformUserData,
+                    clientCenter.x, clientCenter.y);
             }
 
             pState->lastMousePos = clientCenter;
@@ -1209,6 +2560,36 @@ WINCRAFT_API void Game_PushInputEvent(GameState* pState, const InputEvent* event
     }
 }
 
+/**
+ * @brief Handles mouse button interactions in the game world, including block selection, placement, and removal.
+ *
+ * This function processes mouse button events (`INPUT_MOUSE_BUTTON_DOWN`) and performs actions depending
+ * on which button is pressed:
+ *
+ * - **Left Mouse Button**:
+ *   - If the mouse is already captured, perform a raycast from the camera to remove the targeted block (`BLOCK_AIR`).
+ *   - If not captured, it enables mouse capture (hides the cursor, centers it, prevents next delta spike).
+ *
+ * - **Right Mouse Button**:
+ *   - If the mouse is captured, performs a raycast and attempts to place a block adjacent to the hit surface,
+ *     using the block type in `pState->placeBlockId`.
+ *
+ * - **Middle Mouse Button**:
+ *   - Performs a raycast and "picks" the block under the cursor, setting it as the new `placeBlockId`.
+ *
+ * @param pState Pointer to the current game state.
+ * @param evt Pointer to the input event describing the mouse action.
+ * @param userdata Optional user-defined data (unused).
+ * @return `TRUE` if the input was handled, `FALSE` otherwise.
+ *
+ * @note This function is part of the input event system. It integrates with a platform abstraction layer
+ *       via callbacks like `SetCursorCapture`, `RecenterMouse`, and `SetCursorVisible`.
+ *
+ * @warning The function assumes `RaycastBlock` is reliable and that chunk/block memory is valid.
+ *          It does not auto-create missing chunks (see TODO comment).
+ *
+ * @see RaycastBlock, MarkChunkDirtyAtWorldPos, SetCursorCapture, World_GetBlockAt
+ */
 BOOL Game_MouseProc(GameState* pState, InputEvent* evt, void* userdata)
 {
     if (!pState) return FALSE;
@@ -1340,6 +2721,27 @@ BOOL Game_MouseProc(GameState* pState, InputEvent* evt, void* userdata)
     }
 }
 
+/**
+ * @brief Stub input handler for GUI mouse events.
+ *
+ * This function is a placeholder for GUI-related mouse event handling. It currently
+ * does nothing and simply returns `TRUE` to indicate the event has been consumed.
+ *
+ * It is intended to be installed as a mouse input callback when the in-game GUI
+ * (e.g., menus, inventory, buttons) is active. Actual logic for interaction should
+ * be added in the future based on the current GUI state and layout.
+ *
+ * @param pState Pointer to the game state.
+ * @param message The Windows message code (e.g. `WM_LBUTTONDOWN`, `WM_MOUSEMOVE`).
+ * @param wParam Additional message-specific information.
+ * @param lParam Additional message-specific information.
+ * @param userdata Optional user-defined pointer (currently unused).
+ * @return Always returns `TRUE` to signal that the event has been handled.
+ *
+ * @note Replace or extend this stub with real GUI element hit testing and response logic.
+ *
+ * @see Game_MouseProc, Game_PushInputEvent
+ */
 BOOL GUI_MouseProc(GameState* pState, UINT message, WPARAM wParam, LPARAM lParam, void* userdata)
 {
     return TRUE;
@@ -1347,6 +2749,30 @@ BOOL GUI_MouseProc(GameState* pState, UINT message, WPARAM wParam, LPARAM lParam
 /********************************** SETTINGS **********************************/
 #if 1
 
+/**
+ * @brief Saves the current camera and rendering settings to a binary file.
+ *
+ * This function captures the player's current camera position, orientation, and field of view (FOV)
+ * from the game state and writes them to a binary file (`settings.dat`) on disk.
+ * These settings can later be restored on startup to resume the player's view configuration.
+ *
+ * Values saved:
+ * - `cameraPos`: Player/camera position in world space
+ * - `yaw`: Horizontal rotation angle (in radians or degrees)
+ * - `pitch`: Vertical rotation angle
+ * - `fov`: Field of view for the perspective projection
+ *
+ * @param pState Pointer to the current game state containing camera configuration.
+ *
+ * @note This function creates or overwrites `settings.dat` in the working directory.
+ *       It uses a simple binary serialization via `fwrite`, and assumes the layout of
+ *       the `Settings` struct matches the file format.
+ *
+ * @warning If the file cannot be opened (e.g. due to permission issues), the function
+ *          fails silently without saving. Consider logging errors in future versions.
+ *
+ * @see LoadSettings, GameState_End
+ */
 void SaveSettings(GameState* pState)
 {
     Settings settings = { 0 };
@@ -1367,6 +2793,30 @@ void SaveSettings(GameState* pState)
     fclose(fp);
 }
 
+/**
+ * @brief Loads camera and rendering settings from a previously saved binary file.
+ *
+ * This function reads camera configuration values (position, rotation, FOV) from
+ * `settings.dat` and applies them to the current game state. The file is expected
+ * to have been written by a prior call to `SaveSettings`.
+ *
+ * Values loaded:
+ * - `cameraPos`: Restores camera position in world space
+ * - `yaw`: Restores horizontal view angle
+ * - `pitch`: Restores vertical view angle
+ * - `fov`: Restores field of view
+ *
+ * @param pState Pointer to the game state that will receive the loaded settings.
+ *
+ * @note If the `settings.dat` file does not exist or fails to open, the function
+ *       silently returns without modifying any state. This allows safe startup
+ *       with default values when no settings file is present.
+ *
+ * @warning No versioning or format validation is performed. If the `Settings` struct
+ *          changes, old files may cause undefined behavior.
+ *
+ * @see SaveSettings, GameState_Init
+ */
 void LoadSettings(GameState* pState)
 {
     Settings settings = { 0 };
@@ -1387,6 +2837,33 @@ void LoadSettings(GameState* pState)
     fclose(fp);
 }
 
+/**
+ * @brief Loads world chunk data from a saved file (`world.dat`) into the given world.
+ *
+ * This function loads serialized voxel chunk data from disk and populates the given
+ * `World` structure’s chunk hash map. If chunks already exist, they are freed and the
+ * map is reinitialized.
+ *
+ * The data layout in `world.dat` is expected to be:
+ * - `size_t count`: number of chunks
+ * - For each chunk:
+ *   - `int worldX, worldY, worldZ`: chunk coordinates
+ *   - `Block[] blocks`: voxel block data (fixed-size array)
+ *
+ * The function then inserts each chunk into the `world->chunks` hash map using
+ * `HashChunkCoord(worldX, worldZ)` as the key.
+ *
+ * @param world Pointer to the `World` structure to populate with loaded data.
+ * @return `TRUE` if loading succeeded, or `FALSE` if the file could not be opened.
+ *
+ * @note This function is used to restore persistent terrain or voxel state between sessions.
+ *       It is typically called during game initialization or loading screens.
+ *
+ * @warning This implementation assumes the file is valid and does not perform bounds checking
+ *          or format validation. Corrupted or mismatched files may result in undefined behavior.
+ *
+ * @see SaveWorld, Chunk, HashChunkCoord, kh_put, kh_destroy
+ */
 BOOL LoadWorld(World* world)
 {
     FILE* fp = fopen("world.dat", "rb");
@@ -1428,6 +2905,29 @@ BOOL LoadWorld(World* world)
     return TRUE;
 }
 
+/**
+ * @brief Saves all voxel chunks in the world to a binary file (`world.dat`).
+ *
+ * This function serializes the contents of the `World` structure’s chunk hash map
+ * and writes them to disk in a compact binary format. Each chunk's position and
+ * block data are saved so the world can be reloaded later via `LoadWorld()`.
+ *
+ * File format:
+ * - `size_t count`: number of saved chunks
+ * - For each chunk:
+ *   - `int worldX, worldY, worldZ`: chunk coordinates
+ *   - `Block blocks[CHUNK_SIZE * CHUNK_SIZE * CHUNK_HEIGHT]`: block data
+ *
+ * @param world Pointer to the `World` structure containing chunk data to save.
+ *
+ * @note This function only saves chunks that exist in the hash map. Empty slots
+ *       or unused chunk entries are skipped.
+ *
+ * @warning If the file cannot be opened, the function fails silently and no data
+ *          is written. It does not log errors or attempt fallback behavior.
+ *
+ * @see LoadWorld, Chunk, HashChunkCoord
+ */
 void SaveWorld(World* world)
 {
     if (!world || !world->chunks) return;
@@ -1457,12 +2957,37 @@ void SaveWorld(World* world)
     fclose(fp);
 }
 
+/**
+ * @brief Updates the directional light vector (sun) based on elapsed time and cycle speed.
+ *
+ * This function simulates the motion of the sun across the sky over time by rotating a base
+ * light direction vector using time-dependent angles. The result is a dynamic light direction
+ * that can be used for day-night cycles, real-time shading, or skybox updates.
+ *
+ * It works by:
+ * - Starting with a downward-pointing light vector (like sunlight at noon)
+ * - Computing a rotation angle based on `currentTimeSeconds * cycleSpeed`
+ * - Rotating the vector around the Y and Z axes to simulate the arc of the sun
+ * - Storing the result in `pState->light` as a directional light vector (w = 0)
+ *
+ * @param pState Pointer to the current game state where the light direction will be stored.
+ * @param currentTimeSeconds Elapsed in-game or real time in seconds.
+ * @param cycleSpeed Speed multiplier for the sun's rotation (higher = faster day cycle).
+ *
+ * @note This light vector should be normalized and used in lighting calculations
+ *       (e.g. Lambertian shading) to simulate the effect of the sun on surfaces.
+ *
+ * @warning This function assumes that `light` in `pState` is a `Vector4` and is used
+ *          as a directional vector (w = 0). If `w = 1`, lighting may behave incorrectly.
+ *
+ * @see RotationY, RotationZ, MultiplyMatrixVector
+ */
 void UpdateSunDirection(GameState* pState, float currentTimeSeconds, float cycleSpeed) {
     // Base light direction (e.g., overhead at noon)
     Vector4 baseSunDirection = { 0.0f, -1.0f, 0.0f, 0.0f }; // w = 0 means it's a direction
 
     // Compute rotation angle around X (simulate sun arc over time)
-    float angle = fmodf(currentTimeSeconds * cycleSpeed, 2.0f * 3.14f);
+    float angle = fmodf(currentTimeSeconds * cycleSpeed, 2.0f * (float)M_PI);
 
     // Build rotation matrix around X axis
     Matrix4x4 rotY = RotationY(angle);
@@ -1477,6 +3002,35 @@ void UpdateSunDirection(GameState* pState, float currentTimeSeconds, float cycle
     pState->light = rotatedLight;
 }
 
+/**
+ * @brief Reinitializes all rendering buffers for the game when the screen or render resolution changes.
+ *
+ * This function safely destroys and reallocates the backbuffer, render target, and depth (z) buffer
+ * used in the software rendering pipeline. It must be called whenever the screen size or internal
+ * render resolution changes (e.g. window resize, resolution toggle).
+ *
+ * Steps:
+ * - Frees all existing buffers via `CleanupBackbuffer`
+ * - Creates a new screen-sized pixel buffer for final display output
+ * - Creates a lower-resolution pixel buffer for 3D rendering (for pixel scaling)
+ * - Allocates a float z-buffer for depth testing during triangle rasterization
+ * - Stores new resolution parameters in the `GameState`
+ *
+ * @param pState Pointer to the game state.
+ * @param screenWidth Width of the actual display/backbuffer in pixels.
+ * @param screenHeight Height of the actual display/backbuffer in pixels.
+ * @param renderWidth Width of the internal render buffer (may be scaled).
+ * @param renderHeight Height of the internal render buffer.
+ * @return `TRUE` if all buffers were successfully created; `FALSE` if any step fails.
+ *
+ * @note This function is typically called from `GameState_BufferSizeChange()` or during engine startup.
+ *       The screen and render sizes can differ for pixelated rendering or performance scaling.
+ *
+ * @warning If any allocation fails, all buffers are cleaned up and the function returns `FALSE`.
+ *          The caller must check return status before proceeding to render.
+ *
+ * @see CleanupBackbuffer, CreatePixelBuffer, GameState_BufferSizeChange
+ */
 BOOL RecreateBackbuffer(GameState* pState,
     unsigned int screenWidth,
     unsigned int screenHeight,
@@ -1511,7 +3065,27 @@ BOOL RecreateBackbuffer(GameState* pState,
     return TRUE;
 }
 
-// Освобождение ресурсов
+/**
+ * @brief Frees all dynamically allocated rendering buffers in the game state.
+ *
+ * This function releases memory associated with the software rendering system:
+ * - The internal render target (`pixbufWorld`)
+ * - The final display backbuffer (`backbuffer`)
+ * - The floating-point z-buffer (`zBuffer`) used for depth testing
+ *
+ * It is typically called before reallocating buffers (e.g. in `RecreateBackbuffer`)
+ * or when shutting down the game engine to prevent memory leaks.
+ *
+ * @param pState Pointer to the game state whose buffers should be freed.
+ *
+ * @note This function safely handles `NULL` pointers and sets the released pointers
+ *       to `NULL` after deallocation to prevent dangling references.
+ *
+ * @warning Always call this before destroying or reallocating the `GameState`. If
+ *          the function is skipped, memory leaks or invalid buffer accesses may occur.
+ *
+ * @see RecreateBackbuffer, ReleasePixelBuffer, GameState_End
+ */
 void CleanupBackbuffer(GameState* pState)
 {
     if (pState == NULL) return;
@@ -1530,7 +3104,32 @@ void CleanupBackbuffer(GameState* pState)
 
 /******************************* IMAGE LOADING ********************************/
 #if 1
-// Returns raw BGR pixel buffer (bottom-up), outputs width/height
+/**
+ * @brief Loads a 24-bit or 32-bit uncompressed BMP file into a 32bpp RGBA pixel buffer.
+ *
+ * This function reads a BMP image from disk and converts it to a 32-bit per pixel format
+ * with RGBA channels. It supports both 24-bit and 32-bit BMPs with no compression (`BI_RGB`).
+ * Output pixels are stored in bottom-to-top row order unless overridden.
+ *
+ * The returned buffer contains pixels in the following order:
+ * - Byte 0: Blue
+ * - Byte 1: Green
+ * - Byte 2: Red
+ * - Byte 3: Alpha (255 for 24-bit BMPs)
+ *
+ * @param filename Path to the BMP file to load.
+ * @param width Pointer to receive the image width in pixels.
+ * @param height Pointer to receive the image height in pixels.
+ * @return A pointer to a newly allocated RGBA pixel buffer, or `NULL` on failure.
+ *
+ * @note The returned buffer must be freed by the caller using `free()`.
+ *       The function currently assumes top-down orientation for simplicity.
+ *
+ * @warning Only uncompressed BMP files (`BI_RGB`) with 24 or 32 bits per pixel are supported.
+ *          Other formats (e.g., RLE-compressed) will be rejected. File errors print to stdout.
+ *
+ * @see BITMAPFILEHEADER, BITMAPINFOHEADER
+ */
 BYTE* LoadBMP(const char* filename, int* width, int* height) {
     FILE* file = fopen(filename, "rb");
     if (!file) {
@@ -1616,7 +3215,26 @@ BYTE* LoadBMP(const char* filename, int* width, int* height) {
 
  /*********************************** CHUNKS ***********************************/
 #if 1
-
+/**
+ * @brief Initializes the game world by generating a fixed grid of chunks with terrain data.
+ *
+ * This function creates a hash map (`khash`) to store chunks, then procedurally generates
+ * a flat 2D grid of chunks (8×8) using `GenerateChunkTerrain()`. Each chunk is initialized
+ * with world-space coordinates and marked as dirty (for meshing). Successfully generated
+ * chunks are inserted into the world’s chunk hash table using `HashChunkCoord(cx, cz)` as the key.
+ *
+ * If allocation or insertion fails, the chunk is discarded and skipped.
+ *
+ * @param world Pointer to the `World` structure to initialize.
+ *
+ * @note The default world grid covers a region of 8×8 chunks along the X and Z axes,
+ *       starting at (0, 0). All chunks are generated at `worldY = 0`.
+ *
+ * @warning If memory allocation or hash insertion fails for a chunk, it is freed immediately
+ *          and not retried. The function does not currently support multi-layer (Y>0) generation.
+ *
+ * @see Chunk, HashChunkCoord, GenerateChunkTerrain, kh_put, kh_init
+ */
 void InitWorld(World* world)
 {
     world->chunks = kh_init(chunks_u64);  // initialize the hash table
@@ -1652,8 +3270,35 @@ void InitWorld(World* world)
     }
 
     world->oldBlocks = NULL;
+    world->worldType = WORLD_TYPE_TERRAIN;
 }
 
+/**
+ * @brief Creates and inserts a new terrain chunk into the world at the given chunk coordinates.
+ *
+ * This function generates a chunk at the specified `(chunkX, chunkZ)` location and inserts it
+ * into the world’s hash map of chunks. If a chunk already exists at that location, the function
+ * does nothing and exits early.
+ *
+ * Steps:
+ * - Checks if the chunk key already exists using `HashChunkCoord`
+ * - If not, allocates and zero-initializes a new `Chunk` structure
+ * - Sets world-space coordinates and marks the chunk as dirty (for meshing)
+ * - Populates voxel data via `GenerateChunkTerrain`
+ * - Inserts the chunk into the `khash`-based chunk table
+ *
+ * @param world Pointer to the `World` structure where the chunk will be added.
+ * @param chunkX Chunk coordinate in the X-axis.
+ * @param chunkZ Chunk coordinate in the Z-axis.
+ *
+ * @note This function sets `chunk->worldY = 0`, supporting flat worlds only.
+ *       It is typically called during initial world generation or chunk streaming.
+ *
+ * @warning If allocation or hash insertion fails, the chunk is discarded and not retried.
+ *          Duplicate chunks are not replaced or updated.
+ *
+ * @see HashChunkCoord, GenerateChunkTerrain, kh_put, kh_get
+ */
 void World_AddChunk(World* world, int chunkX, int chunkZ) {
     if (!world || !world->chunks) return;
 
@@ -1675,8 +3320,17 @@ void World_AddChunk(World* world, int chunkX, int chunkZ) {
     chunk->worldZ = chunkZ;
     chunk->dirty = TRUE;
 
-    GenerateChunkTerrain(chunk);
+    switch (world->worldType)
+    {
+    case WORLD_TYPE_FLAT:
+        GenerateChunk(chunk);
+        break;
 
+    case WORLD_TYPE_TERRAIN:
+        GenerateChunkTerrain(chunk);
+        break;
+    }
+    
     // Insert into hash map
     int ret;
     k = kh_put(chunks_u64, world->chunks, key, &ret);
@@ -1688,6 +3342,24 @@ void World_AddChunk(World* world, int chunkX, int chunkZ) {
     }
 }
 
+/**
+ * @brief Checks whether a block at the given world-space coordinates is solid (non-air).
+ *
+ * This function queries the voxel block at position `(x, y, z)` and returns `true` if it exists
+ * and is not air (i.e. has a `blockId` different from `BLOCK_AIR`). It is used for collision checks,
+ * visibility testing, raycasting, and lighting.
+ *
+ * @param world Pointer to the world containing chunk/block data.
+ * @param x X-coordinate in world space.
+ * @param y Y-coordinate in world space.
+ * @param z Z-coordinate in world space.
+ * @return `true` if the block is solid (non-air); `false` if it's air or out of bounds.
+ *
+ * @note This is a convenience wrapper around `World_GetBlockAt`. The definition of "solid"
+ *       can be extended by checking a block properties table (e.g. for liquids).
+ *
+ * @see World_GetBlockAt, BLOCK_AIR
+ */
 bool World_BlockSolidAt(World* world, int x, int y, int z)
 {
     Block* block = World_GetBlockAt(world, x, y, z);
@@ -2842,7 +4514,7 @@ COLORREF GetFoliageColor(Vector3 worldPos)
     if (hue < 0.0f) hue += 1.0f;
 
     BYTE rHue, gHue, bHue;
-    HSVtoRGB(hue, 1.0f, 1.0f, &rHue, &gHue, &bHue);
+    HSVtoRGB(hue * 0.5f, 1.0f, 1.0f, &rHue, &gHue, &bHue);
 
     return RGB(rHue, gHue, bHue);
 }

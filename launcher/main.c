@@ -4,8 +4,6 @@
 #include <string.h>
 #include <stdio.h>
 
-#include "../wincraft.h"
-
 #define RECTWIDTH(rc) ((rc).right - (rc).left)
 #define RECTHEIGHT(rc) ((rc).bottom - (rc).top)
 

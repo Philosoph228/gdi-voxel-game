@@ -7,6 +7,14 @@
 #define WINCRAFT_API    __declspec(dllimport)
 #endif
 
+#define WINCRAFT_PUBLIC_API WINCRAFT_API
+
+#ifdef UNIT_TESTING
+#define WINCRAFT_PRIVATE_API WINCRAFT_API
+#else
+#define WINCRAFT_PRIVATE_API
+#endif
+
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <stdlib.h>
@@ -33,6 +41,7 @@ float Frac(float x);
 
 /******************************** VECTOR MATH *********************************/
 #if 1
+
 typedef struct {
     union {
         float x, u;
@@ -49,6 +58,8 @@ typedef struct {
 typedef struct {
     float x, y, z, w;
 } Vector4;
+
+typedef Vector4 Quaternion;
 
 typedef struct {
     float m[4][4];
@@ -100,6 +111,15 @@ Vector4 TransformVertex4(Vector3 v, Matrix4x4 m);
 Matrix4x4 LookAt(Vector3 eye, Vector3 target, Vector3 up);
 Barycentric ComputeBarycentrics(Vector2 p, Vector2 a, Vector2 b, Vector2 c);
 Vector2 InterpolateUV(Vector2 uvs[3], const float invWs[3], Barycentric* bary);
+Quaternion Quaternion_Identity();
+Quaternion Quaternion_FromAxisAngle(Vector3 axis, float angleRad);
+Quaternion Quaternion_Normalize(Quaternion q);
+Quaternion Quaternion_Mul(Quaternion a, Quaternion b);
+Vector3 Quaternion_RotateVector(Quaternion q, Vector3 v);
+Matrix4x4 RotationMatrixFromQuaternion(Quaternion q);
+Quaternion Quaternion_FromEulerYX(float yaw, float pitch);
+Matrix4x4 RotationMatrixFromQuaternionInverse(Quaternion q);
+Quaternion Quaternion_FromMatrix(Matrix4x4 m);
 
 bool IsInsideClipPlane(Vector4* v, ClipPlane plane);
 float IntersectT(const Vector4* a, const Vector4* b, ClipPlane plane);
@@ -166,16 +186,24 @@ typedef enum {
 typedef struct _GameState GameState;
 
 typedef struct _Block Block;
+typedef enum _WorldType WorldType;
+
+enum _WorldType {
+    WORLD_TYPE_FLAT,
+    WORLD_TYPE_TERRAIN
+};
 
 typedef struct _World {
     khash_t(chunks_u64)* chunks;
     Block* oldBlocks;
+    WorldType worldType;
 } World;
 
 typedef enum _InputEventType InputEventType;
 typedef struct _InputEvent InputEvent;
 
 WINCRAFT_API GameState* GameState_Alloc();
+WINCRAFT_API bool GameState_MinimalInit(GameState* pState);
 WINCRAFT_API bool GameState_Init(GameState* pState);
 WINCRAFT_API void GameState_BufferSizeChange(GameState* pState, unsigned int width, unsigned int height);
 WINCRAFT_API void GameState_Draw(GameState* pState);
@@ -239,14 +267,16 @@ struct _PlatformCbk {
 #define MOUSE_BUTTON_X1      3
 #define MOUSE_BUTTON_X2      4
 
-typedef enum {
+typedef enum _InputEventType InputEventType;
+
+enum _InputEventType {
     INPUT_KEY_DOWN,
     INPUT_KEY_UP,
     INPUT_MOUSE_MOVE,
     INPUT_MOUSE_WHEEL,
     INPUT_MOUSE_BUTTON_DOWN,
     INPUT_MOUSE_BUTTON_UP
-} InputEventType;
+};
 
 struct _InputEvent {
     InputEventType type;
@@ -274,10 +304,13 @@ struct _GameState {
     PlatformCbk* platformCbk;
     void* platformUserData;
 
+    Quaternion orientation;
+
     BYTE** textures;
     Vector3 cameraPos;
     Vector3 forward;
     Vector3 flatForward;
+    Vector3 flatRight;
     Vector3 right;
     BOOL bMouseCaptured;
     POINT lastMousePos;
@@ -382,7 +415,7 @@ enum _BlockId {
     BLOCK_COUNT
 };
 
-__forceinline BOOL Block_IsTransparentBlockId(enum BlockId blockId)
+__forceinline BOOL Block_IsTransparentBlockId(BlockId blockId)
 {
     return blockId == BLOCK_AIR || blockId == BLOCK_GLASS || blockId == BLOCK_LEAVES;
 }
@@ -578,7 +611,6 @@ void RenderVisibleChunks(GameState* pState, Matrix4x4 view);
 ChunkMesh GreedyMeshChunk(Chunk* chunk, Chunk* neighbors[6]);
 
 void RenderVisibleChunks(GameState* pState, Matrix4x4 view);
-void RenderWorld(GameState* pState, Matrix4x4 view);
 bool LocalCache_IsAABBBlocked(Chunk* renderChunks[3][3], Vector3 min, Vector3 max);
 Block* LocalCache_GetBlock(GameState* pState, int wx, int wy, int wz);
 void UpdateRenderChunks(GameState* pState);

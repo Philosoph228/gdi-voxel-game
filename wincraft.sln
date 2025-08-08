@@ -11,6 +11,8 @@ Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "launcher", "launcher\launch
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "comment_headers", "..\comment_headers\comment_headers.vcxproj", "{05D443A6-D7D7-4828-BABA-135C7776D12A}"
 EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "interactive_tests", "interactive_tests\interactive_tests.vcxproj", "{E7EE32AD-AD05-4C48-BC2E-6194EA76E0CF}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|x64 = Debug|x64
@@ -51,6 +53,14 @@ Global
 		{05D443A6-D7D7-4828-BABA-135C7776D12A}.Release|x64.Build.0 = Release|x64
 		{05D443A6-D7D7-4828-BABA-135C7776D12A}.Release|x86.ActiveCfg = Release|Win32
 		{05D443A6-D7D7-4828-BABA-135C7776D12A}.Release|x86.Build.0 = Release|Win32
+		{E7EE32AD-AD05-4C48-BC2E-6194EA76E0CF}.Debug|x64.ActiveCfg = Debug|x64
+		{E7EE32AD-AD05-4C48-BC2E-6194EA76E0CF}.Debug|x64.Build.0 = Debug|x64
+		{E7EE32AD-AD05-4C48-BC2E-6194EA76E0CF}.Debug|x86.ActiveCfg = Debug|Win32
+		{E7EE32AD-AD05-4C48-BC2E-6194EA76E0CF}.Debug|x86.Build.0 = Debug|Win32
+		{E7EE32AD-AD05-4C48-BC2E-6194EA76E0CF}.Release|x64.ActiveCfg = Release|x64
+		{E7EE32AD-AD05-4C48-BC2E-6194EA76E0CF}.Release|x64.Build.0 = Release|x64
+		{E7EE32AD-AD05-4C48-BC2E-6194EA76E0CF}.Release|x86.ActiveCfg = Release|Win32
+		{E7EE32AD-AD05-4C48-BC2E-6194EA76E0CF}.Release|x86.Build.0 = Release|Win32
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

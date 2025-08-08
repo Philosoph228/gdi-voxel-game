@@ -139,7 +139,7 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <ClCompile Include="main.c" />
+    <ClCompile Include="wincraft.c" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="khash.h" />
